@@ -1,0 +1,33 @@
+# Secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Dependencies and build outputs
+node_modules/
+dashboard/dist/
+dist/
+
+# Data and staging (keep directory placeholder only)
+data/*
+!data/csv/
+data/csv/*
+!data/csv/.gitkeep
+staging/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Logs and temporary files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

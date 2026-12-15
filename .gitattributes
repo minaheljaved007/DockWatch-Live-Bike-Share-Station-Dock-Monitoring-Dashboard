@@ -1,0 +1,41 @@
+# Force LF line endings by default so files work cleanly in Linux containers on Windows
+* text=auto eol=lf
+
+# Shell scripts, cron, container definitions, and configs MUST be LF
+*.sh text eol=lf
+crontab text eol=lf
+Dockerfile text eol=lf
+Dockerfile.* text eol=lf
+enabled_plugins text eol=lf
+*.conf text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Application source and docs
+*.py text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+.env.example text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Windows-native scripts (if added)
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.woff binary
+*.woff2 binary
