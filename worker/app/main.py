@@ -13,6 +13,7 @@ from typing import Any
 import pika
 import pika.exceptions
 import psycopg
+import redis
 
 from app.cleaning import clean_batch, parse_utc_timestamp
 from app.config import WorkerSettings, load_settings
@@ -31,6 +32,7 @@ from app.metrics import (
     ROWS_REJECTED_TOTAL,
     start_metrics_server,
 )
+from app.live import RedisLiveState
 from app.parsers import InvalidHeaderError, InvalidPayloadError, parse_staged_file
 
 logging.basicConfig(
@@ -86,6 +88,15 @@ class WorkerRunner:
 
     def __init__(self, settings: WorkerSettings) -> None:
         self._settings = settings
+        self._live_state = RedisLiveState(
+            redis.Redis(
+                host=settings.redis_host,
+                port=settings.redis_port,
+                decode_responses=True,
+                socket_connect_timeout=1,
+                socket_timeout=1,
+            )
+        )
         self._db_conn: psycopg.Connection[Any] | None = None
         self._rmq_conn: pika.BlockingConnection | None = None
         self._rmq_channel: pika.adapters.blocking_connection.BlockingChannel | None = None
@@ -209,7 +220,19 @@ class WorkerRunner:
             channel.basic_reject(delivery_tag=method.delivery_tag, requeue=True)
             return
 
-        # Acknowledge ONLY after successful database commit
+        # PostgreSQL is committed. Update Redis before acking; Redis failures are
+        # bounded and logged so a committed batch is not dead-lettered as failed.
+        redis_updated, redis_failed = self._live_state.update_records(cleaning_result.records)
+        if redis_failed:
+            logger.warning(
+                "Batch %s committed to PostgreSQL; Redis updates failed for %d station(s) "
+                "after retries (updated=%d)",
+                batch_id,
+                redis_failed,
+                redis_updated,
+            )
+
+        # Acknowledge ONLY after the database commit and Redis update attempt
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
         elapsed = time.monotonic() - started
@@ -314,6 +337,7 @@ class WorkerRunner:
                 self._rmq_conn = None
 
         self.reset_db_conn()
+        self._live_state.close()
 
 
 def main() -> None:

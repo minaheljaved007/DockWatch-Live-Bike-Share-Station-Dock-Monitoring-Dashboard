@@ -28,10 +28,19 @@ Tracks completed work and upcoming steps per [DockWatch_PRD_v1.2.pdf](DockWatch_
   - The quorum delivery-limit test passed on RabbitMQ 4.3.9. Official 4.3 docs confirm `basic.reject` increments the quorum delivery count and `basic.nack` does not: [quorum queues](https://www.rabbitmq.com/docs/4.3/quorum-queues), [negative acknowledgements](https://www.rabbitmq.com/docs/4.3/nack), and the [4.3.9 release page](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.3.9).
   - Ran the complete host-based test suite twice: both runs **45 passed** (4 Pika `BlockingConnection` deprecation warnings each run).
   - Recovery files changed: `AGENTS.md`, `.env.example`, `README.md`, `docker-compose.yml`, `ingestor/Dockerfile`, `worker/Dockerfile`, `worker/requirements.txt`, `worker/app/db.py`, `worker/app/main.py`, `docs/PROGRESS.md`, and `docs/ERRORS.md`. No tests or `.env` were changed during this recovery.
+  - Completed the Phase 2 Redis worker integration: `worker/app/live.py` serializes only existing cleaned-record fields, uses Lua compare-and-set on fixed-width UTC timestamps, and publishes winning updates; `worker/app/main.py` runs Redis updates after the PostgreSQL commit, logs bounded-retry failures, and still acknowledges the committed delivery. Added the pinned Redis dependency, worker health dependency, Redis integration coverage, and a Redis assertion in the pipeline test. Updated `README.md` and this log.
+  - Verification after rebuilding the worker image: `worker/tests` **43 passed**; full suite **46 passed** with 4 existing Pika deprecation warnings. Compose showed both workers and Redis running/healthy. Test-created DB rows, staged file, and Redis hash field are removed by pipeline-test cleanup.
+- **Phase 3 (Redis, FastAPI & WebSocket — Implemented and Runtime Verified 2026-12-16):**
+  - Created `api/Dockerfile`, `api/requirements.txt`, `api/app/{__init__,main,config,routes,websocket,db,redis_client,schemas}.py`, and focused tests in `api/tests/test_api.py`.
+  - Added the `api` Compose service with PostgreSQL and Redis health dependencies, loopback host port `127.0.0.1:8001`, restart policy, and log rotation. Pinned `python:3.13.12-slim`, `fastapi==0.115.12`, `uvicorn[standard]==0.34.2`, `httpx==0.28.1`, `psycopg[binary,pool]==3.3.10`, and `redis==6.4.0`.
+  - Implemented PRD Section 7 routes: `/api/stations`, `/api/stations/{source}/{station_id}`, `/api/summary`, `/api/trend`, and `/api/health`; `/api/stations` falls back to PostgreSQL `DISTINCT ON` latest rows when Redis is empty or unreadable.
+  - Implemented `/ws` snapshots and Redis Pub/Sub live updates. Updates are deduplicated by `(source, station_id)` and batched before broadcast. Dead clients are removed and Pub/Sub reconnects with exponential backoff after interruption.
+  - Verified live Docker API health, REST routes, two simultaneous WebSocket snapshots, batched live updates to both clients, Redis-empty PostgreSQL fallback, and restoration of `stations:latest`.
+  - Verification: focused Phase 3 tests **4 passed**; worker unit tests **43 passed**; pipeline tests **3 passed**; complete suite **50 passed** with 4 Pika deprecation warnings. `docker compose config -q` and `git diff --check` passed.
 
 ## Next
 
-- **Phase 3 (after user approval):** Redis latest state (`worker/app/live.py` Lua CAS + pub/sub), FastAPI REST endpoints and `/ws` WebSocket (`api/`).
+- **Phase 3:** Complete; waiting for review.
 - **Phase 4:** React + Vite dashboard (P-01 palette, Swiss Technical Grid, 30 anti-slop rules) and nginx reverse proxy.
 - **Phase 5:** Pushgateway, Prometheus (`alerts.yml`), Grafana provisioning, and `docker stats` memory measurement.
 - **Phase 6:** Final README, soak test, demo rehearsal (and optional Azure deployment if requested).

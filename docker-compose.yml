@@ -97,6 +97,26 @@ services:
     networks:
       - dockwatch_net
 
+  api:
+    build: ./api
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - dockwatch_net
+
   worker:
     build: ./worker
     restart: unless-stopped
@@ -110,6 +130,8 @@ services:
       postgres:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     logging:
       driver: "json-file"

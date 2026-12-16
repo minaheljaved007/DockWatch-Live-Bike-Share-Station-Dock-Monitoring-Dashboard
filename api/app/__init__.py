@@ -1,0 +1,1 @@
+"""DockWatch FastAPI application package."""

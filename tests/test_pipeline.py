@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pika
 import psycopg
+import redis
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,6 +44,30 @@ def _pg_connect(env: dict[str, str]) -> psycopg.Connection:
         password=env["POSTGRES_PASSWORD"],
         connect_timeout=10,
     )
+
+
+def _redis_connect(env: dict[str, str]) -> redis.Redis:
+    return redis.Redis(
+        host="127.0.0.1",
+        port=int(env.get("REDIS_PORT", "6379")),
+        decode_responses=True,
+        socket_connect_timeout=5,
+        socket_timeout=5,
+    )
+
+
+def _wait_for_redis_station(
+    client: redis.Redis,
+    field: str,
+    timeout_s: float = 10.0,
+) -> dict[str, object]:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        raw = client.hget("stations:latest", field)
+        if raw is not None:
+            return json.loads(raw)
+        time.sleep(0.1)
+    raise AssertionError(f"Redis hash stations:latest did not contain {field!r}")
 
 
 def _rmq_connect(env: dict[str, str]) -> pika.BlockingConnection:
@@ -191,6 +216,8 @@ def test_pipeline_idempotency() -> None:
 
     _write_staged_file(staged_path, csv_content)
     pg_conn = _pg_connect(env)
+    redis_conn = _redis_connect(env)
+    redis_field = f"{source}:{station_id}"
     try:
         _publish_batch_message(env, batch_1, source, staged_path)
         status_1, proc_1, rej_1 = _wait_for_batch_status(pg_conn, batch_1, "done")
@@ -206,6 +233,22 @@ def test_pipeline_idempotency() -> None:
             count_after_first = cur.fetchone()[0]
         pg_conn.commit()
         assert count_after_first == 1
+
+        # Worker updates the Redis latest hash only after its PostgreSQL commit.
+        redis_payload = _wait_for_redis_station(redis_conn, redis_field)
+        assert redis_payload == {
+            "source": source,
+            "station_id": station_id,
+            "station_name": "Idempotency Test Station",
+            "observed_at": "2026-12-16T00:00:00.000000Z",
+            "bikes_available": 5,
+            "ebikes_available": None,
+            "docks_available": 7,
+            "ebike_range_km": 16.09344,
+            "occupancy_pct": 41.67,
+            "status_label": "Balanced",
+            "is_active": True,
+        }
 
         # Reprocess the exact same staged file under a second batch_id
         _publish_batch_message(env, batch_2, source, staged_path)
@@ -223,16 +266,28 @@ def test_pipeline_idempotency() -> None:
         pg_conn.commit()
         assert count_after_second == 1
     finally:
-        with pg_conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM station_readings WHERE source = %s AND station_id = %s",
-                (source, station_id),
-            )
-            cur.execute("DELETE FROM fleet_totals WHERE batch_id IN (%s, %s)", (uuid.UUID(batch_1), uuid.UUID(batch_2)))
-            cur.execute("DELETE FROM batches WHERE batch_id IN (%s, %s)", (uuid.UUID(batch_1), uuid.UUID(batch_2)))
-        pg_conn.commit()
-        pg_conn.close()
-        _remove_staged_file(staged_path)
+        try:
+            with pg_conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM station_readings WHERE source = %s AND station_id = %s",
+                    (source, station_id),
+                )
+                cur.execute(
+                    "DELETE FROM fleet_totals WHERE batch_id IN (%s, %s)",
+                    (uuid.UUID(batch_1), uuid.UUID(batch_2)),
+                )
+                cur.execute(
+                    "DELETE FROM batches WHERE batch_id IN (%s, %s)",
+                    (uuid.UUID(batch_1), uuid.UUID(batch_2)),
+                )
+            pg_conn.commit()
+        finally:
+            pg_conn.close()
+            try:
+                redis_conn.hdel("stations:latest", redis_field)
+            finally:
+                redis_conn.close()
+                _remove_staged_file(staged_path)
 
 
 def test_rabbitmq_quorum_delivery_limit_attempt_count() -> None:
