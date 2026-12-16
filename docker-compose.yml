@@ -1,7 +1,7 @@
 services:
   postgres:
-    # Verify exact patch tag with: docker manifest inspect postgres:18-alpine
-    image: postgres:18-alpine
+    # Verified exact patch tag with: docker manifest inspect postgres:18.7-alpine
+    image: postgres:18.7-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -27,8 +27,8 @@ services:
       - dockwatch_net
 
   rabbitmq:
-    # Verify exact tag with: docker manifest inspect rabbitmq:4.3-management-alpine
-    image: rabbitmq:4.3-management-alpine
+    # Verified exact patch tag with: docker manifest inspect rabbitmq:4.3.9-management-alpine
+    image: rabbitmq:4.3.9-management-alpine
     hostname: rabbitmq
     restart: unless-stopped
     environment:
@@ -56,8 +56,8 @@ services:
       - dockwatch_net
 
   redis:
-    # Verify exact patch tag with: docker manifest inspect redis:8-alpine
-    image: redis:8-alpine
+    # Verified exact patch tag with: docker manifest inspect redis:8.12.2-alpine
+    image: redis:8.12.2-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
@@ -78,10 +78,52 @@ services:
     networks:
       - dockwatch_net
 
+  ingestor:
+    build: ./ingestor
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data/csv:${CSV_INPUT_DIR:-/data/csv}:ro
+      - staging_data:${STAGING_DIR:-/staging}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - dockwatch_net
+
+  worker:
+    build: ./worker
+    restart: unless-stopped
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2}
+    env_file:
+      - .env
+    volumes:
+      - staging_data:${STAGING_DIR:-/staging}:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - dockwatch_net
+
 volumes:
   postgres_data:
   rabbitmq_data:
   redis_data:
+  staging_data:
 
 networks:
   dockwatch_net:

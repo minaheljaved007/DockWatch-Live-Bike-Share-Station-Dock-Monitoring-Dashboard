@@ -99,7 +99,15 @@ def parse_utc_timestamp(value: Any) -> datetime:
         try:
             epoch = float(text)
         except ValueError:
-            iso_text = f"{text[:-1]}+00:00" if text.endswith(("Z", "z")) else text
+            if text.endswith(("Z", "z")):
+                without_z = text[:-1]
+                # CityBikes emits timestamps with both "+00:00" and trailing "Z" (e.g. "...+00:00Z").
+                if without_z.endswith(("+00:00", "-00:00", "+0000", "-0000")):
+                    iso_text = without_z
+                else:
+                    iso_text = f"{without_z}+00:00"
+            else:
+                iso_text = text
             try:
                 dt = datetime.fromisoformat(iso_text)
             except ValueError as exc:

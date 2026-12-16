@@ -102,3 +102,24 @@ def test_inactive_station_marked_offline() -> None:
     assert cleaned.is_active is False
     assert cleaned.occupancy_pct is None
     assert cleaned.status_label == STATUS_OFFLINE
+
+
+def test_citybikes_offset_and_trailing_z_timestamp() -> None:
+    record = RawStationRecord(
+        source="santander_cycles",
+        station_id="001420f03e8b4f08f1bcc9bdc0260651",
+        station_name="300073 - Prince of Wales Drive, Battersea Park",
+        observed_at="2026-12-15T09:16:35.516883+00:00Z",
+        bikes_available=5,
+        ebikes_available=None,
+        docks_available=14,
+        ebike_range=None,
+        range_unit=None,
+        is_active=True,
+    )
+    cleaned = clean_record(record)
+    assert cleaned.observed_at == datetime(2026, 12, 15, 9, 16, 35, 516883, tzinfo=timezone.utc)
+    assert cleaned.bikes_available == 5
+    assert cleaned.docks_available == 14
+    assert cleaned.ebikes_available is None
+    assert cleaned.ebike_range_km is None

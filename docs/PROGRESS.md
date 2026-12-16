@@ -6,24 +6,32 @@ Tracks completed work and upcoming steps per [DockWatch_PRD_v1.2.pdf](DockWatch_
 
 - **Phase 0 (Repo, Compose Infra Skeleton & Config):**
   - Initialized Git repository (`git init`), created `.gitignore`, `.gitattributes`, `.env.example`, `.env`, `README.md`, `data/csv/.gitkeep`, `docs/PROGRESS.md`, `docs/ERRORS.md`.
-  - Created Phase 0 `docker-compose.yml` infra skeleton (`postgres:18-alpine`, `rabbitmq:4.3-management-alpine`, `redis:8-alpine` with healthchecks, `127.0.0.1` bindings, and log rotation).
+  - Created Phase 0 `docker-compose.yml` infra skeleton (now pinned to `postgres:18.7-alpine`, `rabbitmq:4.3.9-management-alpine`, and `redis:8.12.2-alpine`; healthchecks, `127.0.0.1` bindings, and log rotation).
   - Created `rabbitmq/enabled_plugins` and `rabbitmq/rabbitmq.conf`.
-  - Created blank fixture placeholders in `worker/tests/fixtures/` (`gbfs_station_information.json`, `gbfs_station_status.json`, `citybikes_santander.json`) for manual live API capture.
+  - Created fixture files in `worker/tests/fixtures/` (`gbfs_station_information.json`, `gbfs_station_status.json`, `citybikes_santander.json`).
 - **Phase 1 (Database, CSV Generator, Parsers, Cleaning, Status, Unit Tests):**
   - Created `database/init.sql` (`station_readings`, `batches`, `dead_letters`, `fleet_totals`, constraints, and indexes).
   - Created `ingestor/scripts/make_test_csv.py` (campus CSV generator with miles, duplicates, missing fields, negative counts, and `--bad-header` mode).
   - Created `worker/app/__init__.py`, `config.py`, `status.py`, `parsers.py`, `cleaning.py`.
   - Created `requirements-dev.txt` and unit tests in `worker/tests/` (`conftest.py`, `test_status.py`, `test_cleaning.py`, `test_parsers.py`).
+  - Verified all 42 Phase 1 unit tests pass against real GBFS, CityBikes, and CSV fixtures.
+- **Phase 2 (Collection, Queue & Workers — Implemented and Runtime Verified 2026-12-16):**
+  - Updated `.env.example`, `ingestor/app/config.py`, and `worker/app/config.py` with strict environment validation and RabbitMQ/worker/ingestor settings.
+  - Created `ingestor/app/__init__.py`, `ingestor/app/sources/__init__.py`, `staging.py`, `publisher.py`, `sources/gbfs.py`, `sources/citybikes.py`, `sources/csv_source.py`, `metrics.py`, `main.py`, `Dockerfile`, `requirements.txt`, `crontab`, `.dockerignore`.
+  - Created `worker/app/db.py`, `worker/app/metrics.py`, `worker/app/dead_letter.py`, `worker/app/main.py`, `worker/Dockerfile`, `worker/requirements.txt`, `worker/.dockerignore`.
+  - Updated `docker-compose.yml` with `ingestor`, `worker` (`deploy.replicas: ${WORKER_REPLICAS:-2}`), and `staging_data` volume.
+  - Created `tests/test_pipeline.py` and updated `requirements-dev.txt` (`pytest`, `pika`, `psycopg[binary]`).
+  - Recovery: the first Compose startup failed because Docker reported existing container-name conflicts for `ingestor` and `worker-2`. Removed only the non-running `ingestor`/`worker` service containers with `docker compose rm -f ingestor worker` (no volumes removed), then `docker compose up -d --build` completed successfully.
+  - Added explicit `processing` batch state before parsing in `worker/app/db.py` and `worker/app/main.py`; successful readings, `done` status, and fleet totals remain in the batch transaction.
+  - Pinned images after successful `docker manifest inspect`: `python:3.13.12-slim`, `postgres:18.7-alpine`, `rabbitmq:4.3.9-management-alpine`, and `redis:8.12.2-alpine`. Pinned worker requirements to the versions installed and verified in the worker image.
+  - Live run fetched both GBFS feeds and CityBikes successfully; each API batch processed 250 records with 0 rejected. Both worker replicas consumed RabbitMQ. A temporary campus CSV smoke input was staged and processed as `done` (1 row, 0 rejected); its exact test row, batch, staged file, handled marker, and input file were then cleaned up. Supercronic ran scheduled cycles at 15:10, 15:15, and 15:20 UTC. `docker compose ps` showed all six Phase 2/infra containers Up after 11 minutes; inspected restart counts were 0.
+  - The quorum delivery-limit test passed on RabbitMQ 4.3.9. Official 4.3 docs confirm `basic.reject` increments the quorum delivery count and `basic.nack` does not: [quorum queues](https://www.rabbitmq.com/docs/4.3/quorum-queues), [negative acknowledgements](https://www.rabbitmq.com/docs/4.3/nack), and the [4.3.9 release page](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.3.9).
+  - Ran the complete host-based test suite twice: both runs **45 passed** (4 Pika `BlockingConnection` deprecation warnings each run).
+  - Recovery files changed: `AGENTS.md`, `.env.example`, `README.md`, `docker-compose.yml`, `ingestor/Dockerfile`, `worker/Dockerfile`, `worker/requirements.txt`, `worker/app/db.py`, `worker/app/main.py`, `docs/PROGRESS.md`, and `docs/ERRORS.md`. No tests or `.env` were changed during this recovery.
 
 ## Next
 
-- **User manual verification for Phase 0 + Phase 1:**
-  - Fetch real GBFS (`station_information.json`, `station_status.json`) and CityBikes (`santander-cycles`) responses into the blank files in `worker/tests/fixtures/` and confirm field names (`num_bikes_available` vs `num_ebikes_available`, `extra.*`).
-  - Run `docker manifest inspect` to verify/pin exact Docker image patch tags in `docker-compose.yml` and `README.md`.
-  - Start Phase 0 infra (`docker compose up -d`) and verify `postgres`, `rabbitmq`, `redis` are healthy and `database/init.sql` tables exist.
-  - Install `requirements-dev.txt` and run `pytest worker/tests`.
-- **Phase 2 (after approval):** Ingestor (`ingestor/`), RabbitMQ quorum queue (`ingest.files`) + dead-letter (`ingest.dead`), staging volume, and 2 worker replicas (`worker/app/main.py`, `db.py`, `live.py`, `dead_letter.py`, `metrics.py`).
-- **Phase 3:** Redis latest state (Lua CAS) + pub/sub, FastAPI REST endpoints and `/ws` WebSocket.
+- **Phase 3 (after user approval):** Redis latest state (`worker/app/live.py` Lua CAS + pub/sub), FastAPI REST endpoints and `/ws` WebSocket (`api/`).
 - **Phase 4:** React + Vite dashboard (P-01 palette, Swiss Technical Grid, 30 anti-slop rules) and nginx reverse proxy.
 - **Phase 5:** Pushgateway, Prometheus (`alerts.yml`), Grafana provisioning, and `docker stats` memory measurement.
 - **Phase 6:** Final README, soak test, demo rehearsal (and optional Azure deployment if requested).
