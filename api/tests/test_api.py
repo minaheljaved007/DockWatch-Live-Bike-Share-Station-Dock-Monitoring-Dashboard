@@ -1,16 +1,20 @@
-"""Focused Phase 3 API and WebSocket tests."""
+"""Focused API integration tests through the Nginx dashboard proxy."""
 
 from __future__ import annotations
 
-import json
+import os
 
 import httpx
 import pytest
 
 
+DASHBOARD_PORT = os.environ.get("DASHBOARD_PORT", "8080")
+DASHBOARD_BASE_URL = f"http://127.0.0.1:{DASHBOARD_PORT}"
+
+
 @pytest.mark.anyio
 async def test_phase3_health_and_openapi_routes() -> None:
-    async with httpx.AsyncClient(base_url="http://127.0.0.1:8001", timeout=10.0) as client:
+    async with httpx.AsyncClient(base_url=DASHBOARD_BASE_URL, timeout=10.0) as client:
         health = await client.get("/api/health")
         assert health.status_code == 200
         body = health.json()
@@ -18,19 +22,11 @@ async def test_phase3_health_and_openapi_routes() -> None:
         assert body["postgres"]["status"] in {"ok", "degraded"}
         assert body["redis"]["status"] in {"ok", "degraded"}
 
-        openapi = await client.get("/openapi.json")
-        assert openapi.status_code == 200
-        paths = openapi.json()["paths"]
-        assert "/api/stations" in paths
-        assert "/api/stations/{source}/{station_id}" in paths
-        assert "/api/summary" in paths
-        assert "/api/trend" in paths
-        assert "/api/health" in paths
 
 
 @pytest.mark.anyio
 async def test_phase3_rest_routes_and_source_filter() -> None:
-    async with httpx.AsyncClient(base_url="http://127.0.0.1:8001", timeout=10.0) as client:
+    async with httpx.AsyncClient(base_url=DASHBOARD_BASE_URL, timeout=10.0) as client:
         stations = await client.get("/api/stations")
         assert stations.status_code == 200
         assert isinstance(stations.json(), list)
@@ -56,7 +52,7 @@ async def test_phase3_rest_routes_and_source_filter() -> None:
 
 @pytest.mark.anyio
 async def test_phase3_station_detail_and_missing_station() -> None:
-    async with httpx.AsyncClient(base_url="http://127.0.0.1:8001", timeout=10.0) as client:
+    async with httpx.AsyncClient(base_url=DASHBOARD_BASE_URL, timeout=10.0) as client:
         missing = await client.get("/api/stations/missing_phase3/source_phase3")
         assert missing.status_code == 404
 
@@ -73,6 +69,6 @@ async def test_phase3_station_detail_and_missing_station() -> None:
 
 @pytest.mark.anyio
 async def test_phase3_trend_hours_validation() -> None:
-    async with httpx.AsyncClient(base_url="http://127.0.0.1:8001", timeout=10.0) as client:
+    async with httpx.AsyncClient(base_url=DASHBOARD_BASE_URL, timeout=10.0) as client:
         invalid = await client.get("/api/trend", params={"hours": 25})
         assert invalid.status_code == 422

@@ -45,12 +45,15 @@ Phase 2 image tags were checked with `docker manifest inspect` on 2026-12-16:
 - `postgres:18.7-alpine`
 - `rabbitmq:4.3.9-management-alpine`
 - `redis:8.12.2-alpine`
+- `node:24.11.1-slim` (dashboard build stage, verified)
+- `nginx:1.29.3-alpine` (dashboard runtime, verified)
+- `vite@8.4.4` and `@vitejs/plugin-react@6.3.1` (verified compatible peer range `^8.0.0`)
 
 Images for later phases remain pending until those services are implemented: Node 24 LTS, nginx stable-alpine, Prometheus 3.13.x, Pushgateway, and Grafana 13.3.x. Verify and pin their exact tags before adding those services.
 
-## Setup & Run (Through Phase 3)
+## Setup & Run (Through Phase 4)
 
-> Phase 3 runtime was verified on 2026-12-16: the API container is running, all five REST endpoints return live data, `/ws` returns snapshots and live batched updates, Redis fallback was verified against PostgreSQL, and the complete suite passed. Phase 4 dashboard and Phase 5 monitoring remain pending.
+> Phase 4 runtime was re-verified on 2026-12-17: clean Vite 8 build passes, nginx serves `/` and `/terms` with SPA fallback, `/api` and `/ws` proxy work, dashboard live-updates, Section 8 and 10.1 checks pass, worker/pipeline tests (46) and full suite (50) pass. Phase 5 monitoring remains pending.
 
 ```powershell
 # 1. Verify exact image tags (PRD Rule 5)
@@ -59,16 +62,19 @@ docker manifest inspect postgres:18.7-alpine
 docker manifest inspect rabbitmq:4.3.9-management-alpine
 docker manifest inspect redis:8.12.2-alpine
 
-# 2. Build and start through Phase 3
+# 2. Build and start through Phase 4
 docker compose up -d --build
 docker compose ps
 docker compose logs -f api worker ingestor
 
-# 3. Check API endpoints
-curl.exe -fsS http://127.0.0.1:8001/api/health
-curl.exe -fsS http://127.0.0.1:8001/api/stations
-curl.exe -fsS http://127.0.0.1:8001/api/summary
-curl.exe -fsS "http://127.0.0.1:8001/api/trend?hours=24"
+# 3. Check dashboard and API endpoints
+$port = if ($env:DASHBOARD_PORT) { $env:DASHBOARD_PORT } else { 8080 }
+# If .env sets DASHBOARD_PORT, use the same value (the local verification used 55726)
+curl.exe -fsS -o NUL -w "dashboard=%{http_code}\n" http://127.0.0.1:$port/
+curl.exe -fsS http://127.0.0.1:$port/api/health
+curl.exe -fsS http://127.0.0.1:$port/api/stations
+curl.exe -fsS http://127.0.0.1:$port/api/summary
+curl.exe -fsS "http://127.0.0.1:$port/api/trend?hours=24"
 ```
 
 ## Tests
@@ -89,7 +95,7 @@ Run Phase 2 end-to-end pipeline tests (requires `docker compose up -d --build` r
 pytest -v tests/test_pipeline.py
 ```
 
-Run Phase 3 API tests (requires the API container on `127.0.0.1:8001`):
+Run Phase 3 API tests (requires the dashboard proxy; default port `8080`, or set `DASHBOARD_PORT`):
 ```powershell
 pytest -v api/tests/test_api.py
 ```
@@ -102,8 +108,8 @@ pytest -v
 ## Limitations & Pending Verification
 
 - Pushgateway (`PUSHGATEWAY_URL`) is not deployed until Phase 5; `ingestor` logs a warning when Pushgateway is unreachable.
-- Redis (`redis:8.12.2-alpine`) and Phase 3 FastAPI live-state integration are implemented and runtime-verified. Dashboard and monitoring containers remain pending until later phases.
-- The last Phase 2 verification was on 2026-12-16. Rerun `docker compose up -d --build` and the complete tests after any changes; no soak test has been performed.
+- Redis (`redis:8.12.2-alpine`) and Phase 3 FastAPI live-state integration are implemented and runtime-verified. The Phase 4 dashboard is implemented and runtime-verified. Phase 5 monitoring containers remain pending.
+- Phase 4 verification was re-verified after fixes on 2026-12-17: clean build, nginx `/` and `/terms` plus try_files fallback, Section 8 file audit, all 10 Section 10.1 checklist items, P-01-only styling, no Tailwind/Recharts/ECharts/Google Fonts, worker/pipeline tests (46 passed), full suite (50 passed), and Compose startup. Dashboard access uses `${DASHBOARD_PORT:-8080}` (local this environment used `55726` because 8080 was occupied). Compose currently defines the 7 Phase 4 services; the 3 monitoring services and final 10-service health check are Phase 5. The footer `System health` link will be added in Phase 5 when Grafana exists. Rerun `docker compose up -d --build` and the complete tests after any changes; no soak test has been performed.
 
 ## Troubleshooting
 
