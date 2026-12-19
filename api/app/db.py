@@ -118,29 +118,31 @@ class ApiDatabase:
     async def trend(self, hours: int, source: str | None) -> list[dict]:
         async with self.pool.connection() as conn:
             async with conn.cursor() as cur:
-                if source is None:
-                    await cur.execute("""
-                        SELECT
-                            date_bin(INTERVAL '5 minutes', recorded_at, TIMESTAMPTZ '1970-01-01') AS bucket,
-                            NULL::text AS source,
-                            SUM(bikes_total)::integer AS bikes_total
-                        FROM fleet_totals
-                        WHERE recorded_at >= NOW() - (%s * INTERVAL '1 hour')
-                        GROUP BY bucket
-                        ORDER BY bucket ASC
-                    """, (hours,))
-                else:
-                    await cur.execute("""
+                source_filter = "AND source = %s" if source is not None else ""
+                params = (hours, source) if source is not None else (hours,)
+                await cur.execute(f"""
+                    WITH latest_per_bucket_source AS (
                         SELECT
                             date_bin(INTERVAL '5 minutes', recorded_at, TIMESTAMPTZ '1970-01-01') AS bucket,
                             source,
-                            SUM(bikes_total)::integer AS bikes_total
+                            bikes_total,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY date_bin(INTERVAL '5 minutes', recorded_at, TIMESTAMPTZ '1970-01-01'), source
+                                ORDER BY recorded_at DESC
+                            ) AS rn
                         FROM fleet_totals
                         WHERE recorded_at >= NOW() - (%s * INTERVAL '1 hour')
-                          AND source = %s
-                        GROUP BY bucket, source
-                        ORDER BY bucket ASC
-                    """, (hours, source))
+                          {source_filter}
+                    )
+                    SELECT
+                        bucket,
+                        {"source" if source is not None else "NULL::text"} AS source,
+                        SUM(bikes_total)::integer AS bikes_total
+                    FROM latest_per_bucket_source
+                    WHERE rn = 1
+                    GROUP BY bucket{" , source" if source is not None else ""}
+                    ORDER BY bucket ASC
+                """, params)
                 rows = await cur.fetchall()
         return [dict(zip(("bucket", "source", "bikes_total"), row)) for row in rows]
 

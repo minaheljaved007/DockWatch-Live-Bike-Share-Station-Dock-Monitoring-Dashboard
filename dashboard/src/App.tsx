@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from './lib/api'
 import { useLiveStations } from './lib/useLiveStations'
+import { formatAge } from './lib/format'
 import type { Health, Station, Summary } from './lib/types'
 import { MetricStrip } from './components/MetricStrip'
 import { TrendChart } from './components/TrendChart'
@@ -58,11 +59,26 @@ function Dashboard() {
 
   return (
     <div className="app-shell">
-      <header className="topbar"><strong>DOCKWATCH</strong><span className="live-code">{connectionState}</span><time>{lastMessageAt ? new Date(lastMessageAt).toLocaleTimeString() : 'UNAVAILABLE'}</time></header>
-      {summaryError ? <div className="error-banner">ERR / REST unavailable. Live snapshot will retry through reconnect.</div> : null}
-      {connectionState === 'CONNECTING' || connectionState === 'LOADING SNAPSHOT' ? <Skeleton stage={connectionState} /> : null}
+      <header className="app-header">
+        <div className="topbar">
+          <strong>DOCKWATCH</strong>
+          <span className="live-code">{connectionState}</span>
+          <span className={`live-dot ${connectionState === 'LIVE' ? 'is-live' : 'is-idle'}`} aria-label={connectionState === 'LIVE' ? 'Live connection' : 'Connection not live'} />
+          <time>
+            {lastMessageAt ? new Date(lastMessageAt).toLocaleTimeString(undefined, { timeZoneName: 'short' }) : 'UNAVAILABLE'}
+            <span className="updated-ago">{lastMessageAt ? `updated ${formatAge(new Date(lastMessageAt).toISOString())}` : 'updated UNAVAILABLE'}</span>
+          </time>
+        </div>
+        <section className="swiss-index">
+          <span>01 TREND</span>
+          <span>02 INSPECTOR</span>
+          <span>03 STATIONS</span>
+        </section>
+      </header>
       <main>
-        <MetricStrip summary={summary} />
+        {summaryError ? <div className="error-banner">ERR / REST unavailable. Live snapshot will retry through reconnect.</div> : null}
+        {connectionState === 'CONNECTING' || connectionState === 'LOADING SNAPSHOT' ? <Skeleton stage={connectionState} /> : null}
+        <MetricStrip summary={summary} stations={stations} onStatus={(label) => setStatus(label === 'OK' ? 'Balanced' : label === 'EMPTY' ? 'Empty Alert' : label === 'FULL' ? 'Full Dock Alert' : label === 'LOW' ? 'Low Bikes' : label === 'NEAR FULL' ? 'Nearly Full' : 'OFFLINE')} />
         <div className="workspace-grid">
           <div className="left-pane"><TrendChart source={source} /><StationInspector station={selected} /></div>
           <div className="right-pane">

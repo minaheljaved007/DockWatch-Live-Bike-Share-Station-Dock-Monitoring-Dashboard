@@ -13,7 +13,7 @@ export function StationInspector({ station }: { station: Station | null }) {
     api.stationDetail(station.source, station.station_id).then(setDetail).catch(() => setError(true))
   }, [station])
 
-  if (!station) return <section className="panel inspector-panel"><header className="panel-header"><h2>Station inspector</h2></header><div className="empty-state">EMPTY / Select a station</div></section>
+  if (!station) return <section className="panel inspector-panel"><header className="panel-header"><h2>Station inspector</h2></header><div className="empty-state">NO SELECTION</div></section>
 
   const code = statusCode(station.status_label)
 

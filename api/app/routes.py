@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import asyncio
+import urllib.request
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 router = APIRouter(prefix="/api")
+
+
+def _fetch_citybikes_remaining_limit(base_url: str) -> int | None:
+    try:
+        with urllib.request.urlopen(base_url.rstrip("/") + "/metrics", timeout=2) as response:
+            metrics = response.read().decode("utf-8", "replace")
+    except Exception:
+        return None
+    metric_name = "dockwatch_citybikes_ratelimit_remaining_hour"
+    for line in metrics.splitlines():
+        if line.startswith(metric_name):
+            try:
+                return int(float(line.rsplit(" ", 1)[1]))
+            except (IndexError, ValueError):
+                return None
+    return None
 
 
 @router.get("/stations")
@@ -73,11 +90,15 @@ async def health(request: Request):
         redis_detail = str(exc)
 
     status = "ok" if postgres_status == "ok" and redis_status == "ok" else "degraded"
+    remaining_limit = await asyncio.to_thread(
+        _fetch_citybikes_remaining_limit,
+        request.app.state.settings.pushgateway_url,
+    )
     return {
         "status": status,
         "app_version": request.app.state.settings.app_version,
         "environment": request.app.state.settings.app_env,
         "postgres": {"status": postgres_status, "detail": postgres_detail},
         "redis": {"status": redis_status, "detail": redis_detail},
-        "citybikes_remaining_limit": None,
+        "citybikes_remaining_limit": remaining_limit,
     }

@@ -1,0 +1,44 @@
+groups:
+  - name: dockwatch
+    rules:
+      # Keep the threshold in sync with WORKER_REPLICAS (default 2). A stopped
+      # replica disappears from DNS, so count(up == 1) is used instead of up == 0.
+      - alert: DockWatchWorkersDown
+        expr: (count(up{job="worker"} == 1) or vector(0)) < 2
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "DockWatch worker replicas below expected count"
+          description: "Only {{ $value }} of 2 expected worker replicas are up."
+
+      - alert: DockWatchIngestQueueBacklog
+        expr: rabbitmq_queue_messages_ready{queue="ingest.files"} > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DockWatch ingest.files queue backlog"
+          description: "{{ $value }} messages are ready in ingest.files (threshold 10)."
+
+      # Failed batches are the messages that exceeded the delivery limit and
+      # were recorded in dead_letters by the worker.
+      - alert: DockWatchFailedBatches
+        expr: increase(dockwatch_worker_dead_letters_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "DockWatch failed batch detected"
+          description: "{{ $value }} message(s) were dead-lettered in the last 5 minutes."
+
+      # absent() makes a Pushgateway restart or a missing first push fire the
+      # alert as required by the PRD, instead of silently returning no data.
+      - alert: DockWatchIngestStale
+        expr: time() - dockwatch_ingestor_last_success_timestamp_seconds > 900 or absent(dockwatch_ingestor_last_success_timestamp_seconds)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "DockWatch has no recent successful ingestion"
+          description: "No successful ingestion for more than 15 minutes, or the last-success metric is absent."

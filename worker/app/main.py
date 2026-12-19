@@ -30,6 +30,7 @@ from app.metrics import (
     BATCHES_TOTAL,
     ROWS_PROCESSED_TOTAL,
     ROWS_REJECTED_TOTAL,
+    DEAD_LETTERS_TOTAL,
     start_metrics_server,
 )
 from app.live import RedisLiveState
@@ -283,6 +284,12 @@ class WorkerRunner:
     def run(self) -> None:
         """Connect to PostgreSQL and RabbitMQ and consume ingest + dead-letter queues."""
         start_metrics_server(self._settings.metrics_port)
+        for source in (
+            self._settings.gbfs_source_id,
+            self._settings.citybikes_source_id,
+            self._settings.csv_source_id,
+        ):
+            DEAD_LETTERS_TOTAL.labels(source=source).inc(0)
         self._db_conn = connect_with_retry(self._settings)
 
         credentials = pika.PlainCredentials(

@@ -30,6 +30,7 @@ class ApiSettings:
     redis_port: int
     app_version: str
     app_env: str
+    pushgateway_url: str
 
 
 def _parse_int(name: str, raw: str) -> int:
@@ -57,4 +58,5 @@ def load_settings() -> ApiSettings:
         redis_port=_parse_int("REDIS_PORT", os.environ["REDIS_PORT"].strip()),
         app_version=os.environ["APP_VERSION"].strip(),
         app_env=os.environ["APP_ENV"].strip(),
+        pushgateway_url=os.environ.get("PUSHGATEWAY_URL", "http://pushgateway:9091").strip(),
     )
