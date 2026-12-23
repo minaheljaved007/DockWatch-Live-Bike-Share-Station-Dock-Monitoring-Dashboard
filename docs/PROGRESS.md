@@ -85,4 +85,10 @@ Tracks completed work and upcoming steps per [DockWatch_PRD_v1.2.pdf](DockWatch_
   - Test suite: `worker/tests`, `tests/test_pipeline.py`, `tests/test_monitoring.py`, and `api/tests` **55 passed** (4 existing Pika deprecation warnings) with `DASHBOARD_PORT=55726`.
   - No new dependencies added; `dashboard/package.json` and `dashboard/package-lock.json` unchanged; no commits or pushes performed.
 
-**Final Status: PHASES 1-6 COMPLETE (runtime, automated, and browser layout verification 2026-12-19). Optional Azure deployment not done.**
+- **UI Redesign (Approved 2026-12-23 — Pending Dashboard Container Rebuild):**
+  - Switched dashboard palette from P-04 to **P-05 (Deep Plum `#1A0F2E`, Surface `#3B1B4F`, Border `#7A2E6F`, Magenta `#D6598F`, Rose Text `#F4D7D4`, Coral `#FF6B6B`)** with calibrated Amber (`#F4A62A`), Mint (`#5EEAD4`), and Violet (`#A78BFA`) semantic accents per user approval overriding PRD Section 10 anti-slop rules.
+  - Added layered plum gradients, card/panel elevation shadows, smooth hover lift/border glow transitions, radar pulse ring on `.live-dot`, smooth TrendChart area fill/hover points, active filter `RESET` button in `Filters.tsx`, and responsive table column widths (`white-space: nowrap` on `Update`).
+  - Changed files: `dashboard/index.html`, `dashboard/src/globals.css`, `dashboard/src/components/TrendChart.tsx`, `dashboard/src/components/Filters.tsx`, `dashboard/src/App.tsx`, `docs/PROGRESS.md`.
+  - Verification pending: `npm` is not installed on the Windows host and Docker Desktop was not running, so `docker compose up -d --build dashboard` must be run to rebuild `dashboard/dist` inside the Node container and verify the updated UI in the browser.
+
+**Final Status: PHASES 1-6 COMPLETE (UI redesign awaiting `dashboard` container rebuild and browser check). Optional Azure deployment not done.**

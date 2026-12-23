@@ -82,7 +82,7 @@ function Dashboard() {
         <div className="workspace-grid">
           <div className="left-pane"><TrendChart source={source} /><StationInspector station={selected} /></div>
           <div className="right-pane">
-            <Filters search={search} source={source} status={status} sources={sources} statuses={statuses} onSearch={setSearch} onSource={setSource} onStatus={setStatus} />
+            <Filters search={search} source={source} status={status} sources={sources} statuses={statuses} onSearch={setSearch} onSource={setSource} onStatus={setStatus} onReset={() => { setSearch(''); setSource(''); setStatus('') }} />
             {filtered.length ? <StationTable stations={filtered} selectedKey={selectedKey} onSelect={setSelected} /> : <section className="panel table-panel"><header className="panel-header"><h2>Station status</h2></header><div className="empty-state">EMPTY / No stations match filters</div></section>}
           </div>
         </div>

@@ -38,14 +38,24 @@ export function TrendChart({ source }: { source: string }) {
     border: cssToken('--border'),
     telemetry: cssToken('--telemetry'),
     text: cssToken('--text'),
+    accent: cssToken('--accent'),
   }), [])
 
   const data = useMemo(() => ({
     labels: points.map((point) => new Date(point.bucket).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
     datasets: [{
-      label: 'Available bikes', data: points.map((point) => point.bikes_total),
-      borderColor: palette.telemetry, backgroundColor: withAlpha(palette.telemetry, 0.08), borderWidth: 1.5, tension: 0,
+      label: 'Available bikes',
+      data: points.map((point) => point.bikes_total),
+      borderColor: palette.telemetry,
+      backgroundColor: withAlpha(palette.telemetry, 0.2),
+      borderWidth: 2,
+      tension: 0.3,
+      fill: true,
       pointRadius: 0,
+      pointHoverRadius: 5,
+      pointHoverBackgroundColor: palette.accent,
+      pointHoverBorderColor: palette.text,
+      pointHoverBorderWidth: 2,
     }],
   }), [points, palette])
 
@@ -109,12 +119,12 @@ export function TrendChart({ source }: { source: string }) {
               enabled: true,
               mode: 'index' as const,
               intersect: false,
-              backgroundColor: palette.canvas,
+              backgroundColor: palette.panel,
               titleColor: palette.telemetry,
               bodyColor: palette.text,
-              borderColor: palette.border,
+              borderColor: palette.telemetry,
               borderWidth: 1,
-              padding: 6,
+              padding: 8,
               displayColors: true,
               callbacks: {
                 label: (context) => {
@@ -133,7 +143,7 @@ export function TrendChart({ source }: { source: string }) {
                 autoSkip: false,
                 callback: (_value, index) => tickIndexes.has(index) ? data.labels[index] : '',
               },
-              grid: { color: palette.border },
+              grid: { color: withAlpha(palette.border, 0.38) },
             },
             y: {
               ticks: {
@@ -141,7 +151,7 @@ export function TrendChart({ source }: { source: string }) {
                 font: { family: 'JetBrains Mono' },
                 callback: (value) => `${value}`,
               },
-              grid: { color: palette.border },
+              grid: { color: withAlpha(palette.border, 0.38) },
             },
           },
         }} />
