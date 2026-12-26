@@ -51,7 +51,8 @@ export function TrendChart({ source }: { source: string }) {
       borderWidth: 2,
       tension: 0.3,
       fill: true,
-      pointRadius: 0,
+      pointRadius: points.length <= 2 ? 4 : 2.5,
+      pointBackgroundColor: palette.telemetry,
       pointHoverRadius: 5,
       pointHoverBackgroundColor: palette.accent,
       pointHoverBorderColor: palette.text,
@@ -156,7 +157,7 @@ export function TrendChart({ source }: { source: string }) {
           },
         }} />
         </div>
-      ) : <div className="empty-state">LOADING TREND / No points in range</div>}
+      ) : <div className="empty-state">Collecting data...</div>}
     </section>
   )
 }

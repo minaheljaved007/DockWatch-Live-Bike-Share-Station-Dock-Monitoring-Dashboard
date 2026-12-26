@@ -118,3 +118,49 @@ def test_compose_monitoring_services_are_pinned_loopback_and_read_only() -> None
     assert "${GRAFANA_ADMIN_USER" in grafana_env["GF_SECURITY_ADMIN_USER"]
     assert "${GRAFANA_ADMIN_PASSWORD" in grafana_env["GF_SECURITY_ADMIN_PASSWORD"]
     assert grafana_env["GF_USERS_DEFAULT_THEME"] == "dark"
+
+
+def test_stale_metric() -> None:
+    """Failed ingest cycle must use pushadd_to_gateway and preserve last_success timestamp."""
+    import importlib.util
+    from unittest.mock import patch
+
+    metrics_path = ROOT / "ingestor" / "app" / "metrics.py"
+    spec = importlib.util.spec_from_file_location("dockwatch_ingestor_metrics_test", metrics_path)
+    assert spec and spec.loader
+    metrics_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(metrics_mod)
+
+    stored: dict[str, float] = {}
+    calls: list[set[str]] = []
+
+    def fake_pushadd(_url: str, job: str, registry, timeout: int = 5) -> None:
+        assert job == "dockwatch_ingestor"
+        pushed_names: set[str] = set()
+        for metric in registry.collect():
+            pushed_names.add(metric.name)
+            for sample in metric.samples:
+                if metric.name == "dockwatch_ingestor_last_success_timestamp_seconds":
+                    stored[metric.name] = sample.value
+        calls.append(pushed_names)
+
+    with patch.object(metrics_mod, "pushadd_to_gateway", side_effect=fake_pushadd):
+        metrics_mod.push_ingestor_metrics(
+            pushgateway_url="http://pushgateway:9091",
+            duration_seconds=2.5,
+            files_by_source={"lyft_bay": 1},
+            errors_by_source={"lyft_bay": 0},
+            last_success_timestamp=1700000000.0,
+        )
+        metrics_mod.push_ingestor_metrics(
+            pushgateway_url="http://pushgateway:9091",
+            duration_seconds=1.2,
+            files_by_source={"lyft_bay": 0},
+            errors_by_source={"lyft_bay": 1},
+            last_success_timestamp=None,
+        )
+
+    assert len(calls) == 2
+    assert "dockwatch_ingestor_last_success_timestamp_seconds" in calls[0]
+    assert "dockwatch_ingestor_last_success_timestamp_seconds" not in calls[1]
+    assert stored["dockwatch_ingestor_last_success_timestamp_seconds"] == 1700000000.0

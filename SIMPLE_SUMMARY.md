@@ -93,7 +93,7 @@ DockWatch is a bike-share monitoring dashboard that collects data from public bi
    docker compose up -d --build
    ```
 
-2. **Check dashboard:** http://127.0.0.1:55726/ (or whatever DASHBOARD_PORT is set to)
+2. **Check dashboard:** http://127.0.0.1:8088/ (or whatever `DASHBOARD_PORT` is set to in `.env`)
 
 3. **Check Grafana:** http://127.0.0.1:3000 (log in with .env credentials)
    - Verify "DockWatch System Health" dashboard shows 2/2 workers
@@ -123,7 +123,7 @@ DockWatch is a bike-share monitoring dashboard that collects data from public bi
 | PRD 10.1 checklist (10 items) | PASS |
 | Dashboard build (TypeScript) | PASS (zero errors) |
 | Monitoring tests (5 tests) | 5/5 passed |
-| Full test suite | 55/55 passed |
+| Full test suite | 57/57 passed (`43` worker + `5` api + `6` monitoring + `3` pipeline) |
 | Trend data fix | Applied and verified in code |
 | Runtime acceptance (Grafana, alerts, worker stop) | **PENDING** - needs manual run |
 

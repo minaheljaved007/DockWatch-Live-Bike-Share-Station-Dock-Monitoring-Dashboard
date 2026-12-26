@@ -6,7 +6,7 @@ services:
     mem_limit: 256m
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -35,7 +35,7 @@ services:
     mem_limit: 384m
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in .env}
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
       - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
@@ -123,11 +123,14 @@ services:
       - dockwatch_net
 
   dashboard:
-    build: ./dashboard
+    build:
+      context: ./dashboard
+      args:
+        VITE_GRAFANA_URL: ${GRAFANA_URL:-http://127.0.0.1:3000}
     restart: unless-stopped
     mem_limit: 64m
     ports:
-      - "127.0.0.1:${DASHBOARD_PORT:-8080}:80"
+      - "${DASHBOARD_BIND_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${DASHBOARD_PORT:-8088}:80"
     depends_on:
       api:
         condition: service_started

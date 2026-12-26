@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from prometheus_client import CollectorRegistry, Gauge, push_to_gateway
+from prometheus_client import CollectorRegistry, Gauge, pushadd_to_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,9 @@ def push_ingestor_metrics(
         ratelimit_gauge.set(citybikes_remaining_hour)
 
     try:
-        push_to_gateway(pushgateway_url, job=PUSHGATEWAY_JOB, registry=registry, timeout=5)
+        # Use pushadd_to_gateway so a failed cycle that omits last_success_timestamp
+        # preserves the previously recorded success timestamp in Pushgateway.
+        pushadd_to_gateway(pushgateway_url, job=PUSHGATEWAY_JOB, registry=registry, timeout=5)
     except Exception as exc:
         logger.warning(
             "Could not push ingestor metrics to Pushgateway at %s (expected before Phase 5): %s",

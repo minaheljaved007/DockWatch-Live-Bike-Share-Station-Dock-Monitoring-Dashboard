@@ -64,14 +64,19 @@ class LiveConnections:
                 backoff = 0.25
                 while True:
                     message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-                    if message and message.get("type") == "message":
-                        data = message.get("data")
-                        try:
-                            payload = json.loads(data) if isinstance(data, str) else data
-                        except (json.JSONDecodeError, TypeError):
-                            payload = None
-                        if isinstance(payload, dict):
-                            await self.queue_update(payload)
+                    deadline = time.monotonic() + self._batch_seconds
+                    while message is not None:
+                        if message.get("type") == "message":
+                            data = message.get("data")
+                            try:
+                                payload = json.loads(data) if isinstance(data, str) else data
+                            except (json.JSONDecodeError, TypeError):
+                                payload = None
+                            if isinstance(payload, dict):
+                                await self.queue_update(payload)
+                        if time.monotonic() >= deadline:
+                            break
+                        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.0)
                     await asyncio.sleep(self._batch_seconds)
                     await self.flush_pending()
             except asyncio.CancelledError:

@@ -121,4 +121,4 @@
 - Grafana `system_health.json` colors updated per spec (#5BC0DE→#7FB3B6, #D97706→#C6601F)
 
 ## Status
-**PHASE 5 IMPLEMENTATION READY — AWAITING MANUAL VERIFICATION**
+**Historical P-04 report (superseded 2026-12-23 by approved P-05 Deep Plum, Magenta, Coral dashboard update in `dashboard/src/globals.css`).**

@@ -2,7 +2,7 @@
 
 Live Bike-Share and Station Dock Monitoring Dashboard.
 
-Team: Minahel Javed (`2025-AI-14`), Sania Ashfaq (`2025-AI-19`), SEC-A.  
+Team: Minahel Javed (`2025-AI-14`), Sania Ashfaq (`2025-AI-19`).  
 Specification: [docs/DockWatch_PRD_v1.2.pdf](docs/DockWatch_PRD_v1.2.pdf)
 
 ## Overview
@@ -101,8 +101,8 @@ docker compose ps
 docker compose logs -f api worker ingestor pushgateway prometheus grafana
 
 # 3. Check dashboard and API endpoints
-$port = if ($env:DASHBOARD_PORT) { $env:DASHBOARD_PORT } else { 8080 }
-# If .env sets DASHBOARD_PORT, use the same value (the local verification used 55726)
+$port = if ($env:DASHBOARD_PORT) { $env:DASHBOARD_PORT } else { 8088 }
+# If .env sets DASHBOARD_PORT, use the same value (default is 8088)
 curl.exe -fsS -o NUL -w "dashboard=%{http_code}\n" http://127.0.0.1:$port/
 curl.exe -fsS http://127.0.0.1:$port/api/health
 curl.exe -fsS http://127.0.0.1:$port/api/stations
@@ -138,7 +138,7 @@ Run Phase 2 end-to-end pipeline tests (requires `docker compose up -d --build` r
 pytest -v tests/test_pipeline.py
 ```
 
-Run Phase 3 API tests (requires the dashboard proxy; default port `8080`, or set `DASHBOARD_PORT`):
+Run Phase 3 API tests (requires the dashboard proxy; default port `8088`, or reads `DASHBOARD_PORT` from `.env`/environment):
 ```powershell
 pytest -v api/tests/test_api.py
 ```
@@ -220,5 +220,4 @@ Azure deployment was not completed for this phase. The infrastructure is designe
 ## Ownership Split
 
 - **Minahel Javed** (`2025-AI-14`): Ingestor service, API routes, database schema, Pipeline unit tests
-- **Sania Ashfaq** (`2025-AI-19`): Worker service, RabbitMQ integration, Redis live state, End-to-end pipeline tests
-- **SEC-A**: Dashboard UI/UX, CSS styling, PRD compliance, Documentation, End-to-end test orchestration
+- **Sania Ashfaq** (`2025-AI-19`): Worker service, RabbitMQ integration, Redis live state, Dashboard UI/UX, End-to-end tests, Documentation

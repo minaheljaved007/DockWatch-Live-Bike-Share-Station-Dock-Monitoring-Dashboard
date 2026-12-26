@@ -119,7 +119,7 @@
 ### Secret Security ✅
 
 - `.env` untracked (`.gitignore` with `!.env.example` exception)
-- Grafana admin password from `.env` = `dockwatch_local_grafana_pass` (not default)
+- Grafana admin password from `.env` (`<from .env>`, not default)
 - RabbitMQ user = `dockwatch` (not `guest`)
 - All `.env` values are placeholder passwords
 
@@ -131,7 +131,7 @@
 | rabbitmq | 5672 | `127.0.0.1:5672:5672` |
 | rabbitmgmt | 15672 | `127.0.0.1:15672:15672` |
 | redis | 6379 | `127.0.0.1:6379:6379` |
-| dashboard | 80 | `127.0.0.1:${DASHBOARD_PORT:-8080}:80` |
+| dashboard | 80 | `${DASHBOARD_BIND_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${DASHBOARD_PORT:-8088}:80` |
 | api | 8001 | `127.0.0.1:8001:8001` |
 | pushgateway | 9091 | `127.0.0.1:9091:9091` |
 | prometheus | 9090 | `127.0.0.1:9090:9090` |
@@ -277,7 +277,7 @@ Procedure documented; real data survival and cleanup verified when stack previou
 - ✅ How to open dashboard, Grafana, RabbitMQ UI
 - ✅ How to run all tests (Phase 1/2/3/5 pytest commands)
 - ✅ Pinned image and package versions (9 Docker images + node/vite)
-- ✅ Ownership split (Minahel Javed / Sania Ashfaq / SEC-A)
+- ✅ Ownership split (Minahel Javed / Sania Ashfaq)
 - ✅ Demo script from PRD Section 12 (exact commands)
 - ✅ Troubleshooting table (from docs/ERRORS.md, 20 entries)
 - ✅ Known limitations and API credits ("Lyft Bike", "Santander Cycles")

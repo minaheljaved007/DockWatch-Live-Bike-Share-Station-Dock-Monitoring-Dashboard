@@ -5,6 +5,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
+ARG VITE_GRAFANA_URL=http://127.0.0.1:3000
+ENV VITE_GRAFANA_URL=$VITE_GRAFANA_URL
+
 COPY . .
 RUN npm run build
 

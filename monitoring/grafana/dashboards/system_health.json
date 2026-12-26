@@ -125,7 +125,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "dockwatch_ingestor_last_success_timestamp_seconds",
+          "expr": "dockwatch_ingestor_last_success_timestamp_seconds * 1000",
           "instant": true,
           "refId": "A"
         }
