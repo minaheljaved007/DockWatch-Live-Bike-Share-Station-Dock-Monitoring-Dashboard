@@ -1,4 +1,6 @@
-# DockWatch Dashboard Visual Design Summary — P-01 to P-04 Palette
+# DockWatch Dashboard Visual Design Summary – P-01 to P-04 Palette
+
+> **Historical report only (superseded 2026-12-23).** The P-04 palette, "no shadows/no gradients" checks, and browser/audit statements below describe an earlier dashboard revision and were not re-verified against current HEAD. The current dashboard uses the approved P-05 Deep Plum palette with gradients and shadows; see `README.md` and `docs/PROGRESS.md` (2026-12-27 audit) for current verified status.
 
 ## Palette Replacement
 - Replaced P-01 "Abyssal Teal" with P-04 "Abyssal Teal, Seafoam, Orange"

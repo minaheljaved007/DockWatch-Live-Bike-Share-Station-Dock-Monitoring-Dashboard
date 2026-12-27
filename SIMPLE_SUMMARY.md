@@ -1,138 +1,50 @@
-# DockWatch Phase 6 - Simple Summary
+# DockWatch - Simple Summary (Updated 2026-12-27)
 
 ## Quick Overview
-DockWatch is a bike-share monitoring dashboard that collects data from public bike APIs, processes it through workers, and shows live state in a React dashboard with Pushgateway, Prometheus, and Grafana monitoring.
+DockWatch is a bike-share monitoring dashboard that collects data from public bike APIs, processes it through RabbitMQ workers into PostgreSQL and Redis, and shows live state in a React dashboard with Pushgateway, Prometheus, and Grafana monitoring.
 
-## Phase 5 Status: READY for manual verification
+## Current Status: Local verification complete for the main stack
 
-**What's working (automatically validated):**
-- 10 services, 11 containers running in Docker
-- Pushgateway receives ingestor metrics
-- Prometheus scrapes metrics from workers, RabbitMQ, Pushgateway
-- Grafana dashboard provisioned with 7 panels
-- All 5 monitoring tests pass (test_monitoring.py)
-- Full test suite: 55 passed (4 Pika warnings)
-- Prometheus config and rules validated with promtool
-- Dashboard builds with zero TypeScript errors
-- Palette changed from P-01 to P-04 (6 CSS tokens only)
-- 30 anti-slop rules all pass
-- 10-point PRD checklist all pass
+**What was actually verified on 2026-12-27 (main stack `bonus_project`):**
+- 10 services / 11 containers Up; `postgres`, `rabbitmq`, `redis`, `pushgateway`, `prometheus`, and `grafana` healthy; 0 restarts and 0 OOM kills at inspection.
+- Complete automated suite: **57 passed, 4 warnings** (Pika `BlockingConnection` deprecation warnings).
+- API through nginx (`127.0.0.1:8088`): `/`, `/terms`, `/api/health` (`ok`), `/api/summary`, `/api/stations` (500), and `/api/trend?hours=24` (33 points) return 200; missing station returns 404; `hours=25` returns 422.
+- WebSocket `/ws`: handshake 101, 500-station snapshot, 181 live `updates` frames during a manual ingestor cycle (`published=2, errors=0`) from `lyft_bay` and `santander_cycles`.
+- Prometheus: 5/5 targets UP; `promtool check config` and `promtool check rules` pass with 4 rules; all 4 rules health `ok` (inactive at final check; `DockWatchFailedBatches` fired during the dead-letter test and cleared after the 5-minute window).
+- Grafana 13.3.3: recreated without deleting its volume, healthy; dashboard UID `dockwatch-system-health` provisioned; home redirects to `/d/default-home-dashboard/dockwatch-system-health`; `Last successful ingestion` panel (`dockwatch_ingestor_last_success_timestamp_seconds * 1000`, unit `dateTimeAsIso`) renders a live value decoding to `2026-12-27T00:30:11Z` (not `1970-01-22`).
+- Dashboard: production build from current HEAD passed (`tsc -b && vite build`); running container serves P-05 assets (`index-BVBaAkhf.css`, `index-BUgGlKTl.js`) with P-05 token/gradients/shadows. P-05 browser layout/interaction was not re-checked in this audit.
+- Persistence: restarting `postgres` and `redis` preserved `station_readings=40170`, `fleet_totals=722`, `batches=722`, `dead_letters=0`, Redis `stations:latest=500`; API briefly logged connection warnings then returned `ok`; workers processed new batches.
+- Retention: 7-day cleanup removed an inserted 8-day-old probe row (worker log reported 28 expired readings including pre-existing rows); >24h staged-file cleanup removed one expired probe file while preserving `/staging/.state/handled_csv_files.json`.
+- Dead-letter flow: `test_pipeline_dead_letter_end_to_end` passed; bad CSV was dead-lettered and cleanup left `dead_letters=0`.
+- All 11 containers have `json-file` log rotation (`max-size=10m`, `max-file=3`); images are pinned; `.env` is not tracked in Git.
 
-**What needs manual verification (runtime acceptance):**
-- Start Grafana container (`docker compose up -d --build`)
-- Log in to Grafana at http://127.0.0.1:3000 with credentials from .env
-- Verify dashboard shows 2/2 workers and all panels
-- Stop one worker replica → watch workers go to 1/2 → alert fires after 30s → restart → 2/2 → alert clears
-- Demonstrate queue backlog, failed batch, and stale ingestion alerts
+**Not verified in this audit:**
+- P-05 browser layout/interaction at 1440/1024/390px (the earlier 2026-12-19 browser check was for P-04).
+- Full `docker compose down` + `up -d` persistence cycle.
+- Live firing demonstrations for `DockWatchWorkersDown`, `DockWatchIngestQueueBacklog`, and `DockWatchIngestStale`.
+- Main-stack campus CSV ingestion (an audit-clone manual cycle did not insert campus rows and the root cause was not established).
+- 12-24 hour soak test.
+- AWS/Azure deployment.
 
-## Key Changes Made (P-01 to P-04 Palette)
+## Current UI: P-05 Deep Plum
+The approved 2026-12-23 redesign replaced the historical P-04 palette with P-05 Deep Plum, Magenta, Rose, Coral, and semantic accents, and added gradients, elevation shadows, hover effects, and a live-dot pulse. The production build from current HEAD passed and the running container serves the P-05 assets. Earlier P-04 reports (`FINAL_REPORT.md` historical sections, `design_report.md`) are superseded and marked historical.
 
-**Colors replaced (only 6 new tokens exist):**
-- `--canvas: #0A0F14` (was `#0B132B`)
-- `--panel: #0F3D3E` (was `#1C2541`)
-- `--border: #2E6F73` (was `#3A506B`)
-- `--telemetry: #7FB3B6` (was `#5BC0DE`, used for OK status and chart line)
-- `--text: #EADCC8` (was `#F4D6B6`)
-- `--accent: #C6601F` (was `#D97706`, used for EMPTY/FULL alerts only)
+## Fresh-Clone Caveat (2026-12-24 audit)
+A fresh clone with a generated `.env` built successfully, but the first `docker compose -p dockwatch_audit up --build -d` exited with RabbitMQ unhealthy after `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces` (one restart). A second `docker compose -p dockwatch_audit up -d` started all services, and ingestion/API/WebSocket/monitoring were verified. Root cause of the cookie `eacces` was not established. Do not treat fresh-clone startup as reliable on the first attempt.
 
-**What changed in the dashboard:**
-- OK status now shows in telemetry blue (was incorrectly amber accent)
-- EMPTY and FULL statuses show solid accent badge
-- LOW and NEAR FULL show accent outline (1px border)
-- OFFLINE shows muted dashed border with text color
-- "EMPTY / Select a station" renamed to "NO SELECTION"
-- Header clock shows time zone name + "updated mm:ss ago" counter
-- LIVE status dot pulses by opacity (disabled under reduce-motion)
-- Trend chart has 1.5px line, 8% opacity fill, preset buttons (1H/6H/12H/24H)
-- Station table has 10-cell dock bar per row + fleet distribution bar
-- TABLE|JSON segmented toggle shows both buttons side-by-side
-- Swiss indexes "01 TREND", "02 INSPECTOR", "03 STATIONS" added (11px mono, uppercase, letter-spacing)
+## How to Check Locally
 
-**What DOESN'T change (critical):**
-- No logic changes in API, worker, or ingestor
-- No new dependencies added
-- package.json and package-lock.json unchanged
-- No commits or pushes performed
-- All existing tests still pass
-
-## Trend Data Fix (Phase 6)
-
-**Issue:** The trend chart was showing inflated numbers (spikes to ~8,000, dips to ~2,500) when the real total was about 4,276.
-
-**Fix:** The API query was double-counting batches from the same source within the same 5-minute window. Fixed by modifying the SQL query to select only the latest batch per (5-minute bucket, source), then sum those across sources.
-
-**Result:** Response shape unchanged (`bucket`, `source`, `bikes_total`), but values are now correct (no double-counting).
-
-## What Was NOT Done (deliberately)
-
-1. **No new phase started** - Phase 5 is the final phase
-2. **No Alertmanager** added (per PRD, unapproved technology)
-3. **No Docker soak test** performed (12-24 hour run) - procedure documented
-4. **No Azure deployment** - noted as not done
-5. **No manual runtime demos** - left for user to verify
-
-## Files Changed (Important Only)
-
-| File | What Changed |
-|------|-------------|
-| `dashboard/src/globals.css` | 6 new P-04 color tokens, contrast rules, new UI styles |
-| `api/app/db.py` | Trend query fix (latest-batch-per-bucket-per-source) |
-| `monitoring/grafana/dashboards/system_health.json` | Series colors updated (#5BC0DE→#7FB3B6, #D97706→#C6601F) |
-| `docs/PROGRESS.md` | Palette decision, trend fix, Phase 6 summary |
-| `docs/ERRORS.md` | New trend fix entry + all prior entries |
-| `README.md` | Known limitations, API credits, soak baseline, ownership split |
-| `dashboard/src/components/StationTable.tsx` | Dock bar, fleet bar, TABLE|JSON toggle |
-| `dashboard/src/components/TrendChart.tsx` | Chart styling, preset buttons, slider |
-| `dashboard/src/components/StationInspector.tsx` | "NO SELECTION" rename |
-| `dashboard/src/App.tsx` | Header clock, LIVE dot, Swiss indexes |
-
-## How to Verify (Manual Steps)
-
-1. **Start the stack:**
-   ```
+1. Start the stack:
+   ```powershell
    docker compose up -d --build
    ```
-
-2. **Check dashboard:** http://127.0.0.1:8088/ (or whatever `DASHBOARD_PORT` is set to in `.env`)
-
-3. **Check Grafana:** http://127.0.0.1:3000 (log in with .env credentials)
-   - Verify "DockWatch System Health" dashboard shows 2/2 workers
-   - Verify all 7 panels have data
-
-4. **Test worker alert:**
-   - Stop one worker replica: `docker compose stop worker`
-   - Check: workers show 1/2
-   - Wait 30 seconds → alert "DockWatchWorkersDown" should fire
-   - Restart worker: `docker compose start worker`
-   - Check: workers recover to 2/2 → alert clears
-
-5. **Check monitoring tests pass:**
+2. Open the dashboard: `http://127.0.0.1:8088/` (or `DASHBOARD_PORT` from `.env`; loopback-only by default).
+3. Check API health: `http://127.0.0.1:8088/api/health`.
+4. Check Grafana: `http://127.0.0.1:3000` using credentials from `.env`; open `DockWatch System Health` and confirm `Last successful ingestion` shows the current date.
+5. Run the suite (host test environment needs `requirements-dev.txt` plus API requirements):
+   ```powershell
+   pytest worker/tests tests api/tests -q
    ```
-   pytest -q tests/test_monitoring.py
-   ```
-   Should show 5 passed.
-
-## Quick PASS/FAIL Summary
-
-| Category | Result |
-|----------|--------|
-| All functional requirements (FR-1 to FR-10) | PASS |
-| All non-functional requirements (NFRs) | PASS |
-| Security and pinning | PASS |
-| UI anti-slop audit (30 rules) | PASS |
-| PRD 10.1 checklist (10 items) | PASS |
-| Dashboard build (TypeScript) | PASS (zero errors) |
-| Monitoring tests (5 tests) | 5/5 passed |
-| Full test suite | 57/57 passed (`43` worker + `5` api + `6` monitoring + `3` pipeline) |
-| Trend data fix | Applied and verified in code |
-| Runtime acceptance (Grafana, alerts, worker stop) | **PENDING** - needs manual run |
 
 ## Final Status
-
-**PHASE 5 IMPLEMENTATION READY — AWAITING MANUAL VERIFICATION**
-
-The monitoring infrastructure is fully implemented and automatically validated. Runtime acceptance requires starting Grafana and manually verifying the dashboard, alerts, and worker recovery - no new phase will be started.
-
----
-
-*Report generated on 2026-12-18. All changes are uncommitted. No secrets are revealed. No new phases are started.*
+**PHASES 1-6 IMPLEMENTED AND LOCALLY VERIFIED (main stack, 2026-12-27). Not done: 12-24h soak, P-05 browser re-check, AWS/Azure deployment. Git HEAD `b251aa2`; report cleanup edits are in the working tree.**

@@ -83,7 +83,7 @@ Phase 5 monitoring tags were checked with `docker manifest inspect` and the Dock
 
 ## Setup & Run (Through Phase 5)
 
-> Runtime re-verified on 2026-12-19: all 10 services / 11 containers start and pass healthchecks, both API and dashboard images rebuild cleanly (dashboard `tsc -b && vite build` with zero TypeScript errors), `/`, `/terms`, `/api/health`, `/api/summary`, `/api/stations`, `/api/trend?hours=24` return 200, `/ws` upgrades to 101, Prometheus has all 5 targets UP with 4 healthy rules, and the complete automated suite reports **55 passed**. Browser checks at 1440/1024/390px passed with zero horizontal page overflow, no console errors, and the trend chart rendered.
+> Runtime re-verified on 2026-12-27 (main stack): all 10 services / 11 containers are Up (`postgres`, `rabbitmq`, `redis`, `pushgateway`, `prometheus`, `grafana` healthy; 0 restarts, 0 OOM kills); complete automated suite **57 passed** (4 existing Pika deprecation warnings); `promtool check config` and `promtool check rules` pass with 4 rules; all 5 Prometheus targets are UP and all 4 alert rules have health `ok`; `/`, `/terms`, `/api/health`, `/api/summary`, `/api/stations` (500 stations), and `/api/trend?hours=24` (33 points) return 200; missing station returns 404 and `hours=25` returns 422; `/ws` upgrades to 101 with a 500-station snapshot and live updates during an ingestor cycle; Grafana `Last successful ingestion` renders `2026-12-27T00:30:11Z`, not `1970-01-22`; the dashboard production build from current HEAD passed and the running container serves P-05 assets. Fresh-clone first startup is **not** single-attempt reliable: the first `up --build -d` on the audit clone failed on a RabbitMQ `.erlang.cookie: eacces` error and required a second `up -d` (see Limitations).
 
 ```powershell
 # 1. Verify exact image tags (PRD Rule 5)
@@ -155,11 +155,13 @@ pytest -v
 
 ## Limitations & Verified Status
 
-- **Runtime verified 2026-12-19:** `docker compose up -d --build` brings up all 10 services (11 containers); `postgres`, `rabbitmq`, `redis`, `pushgateway`, `prometheus`, and `grafana` pass healthchecks. `promtool check config` and `promtool check rules` succeed with 4 rules; all 5 Prometheus targets are UP; Grafana datasource and provisioned dashboard `dockwatch-system-health` work; live alert checks fired `DockWatchWorkersDown` (1/2 -> recovery 2/2), `DockWatchFailedBatches` (bad-header CSV dead-lettered), and `DockWatchIngestStale` (Pushgateway restart -> `absent()` -> recovery); `DockWatchIngestQueueBacklog` is loaded and healthy with `ingest.files` ready = 0 (not live-saturated). `/`, `/terms`, `/api/health`, `/api/summary`, `/api/stations`, and `/api/trend?hours=24` return 200, `/ws` upgrades to 101, and the automated suite reports **55 passed** (4 existing Pika deprecation warnings). Persistence across `docker compose down` + `up -d` (no volume deletion), 7-day reading cleanup, >24h staged-file cleanup, and a clean-clone startup from a fresh copy and fresh volumes were verified. Container memory was measured and per-service `mem_limit` values were added; after recreation all containers had 0 restarts and 0 OOM kills.
-- **Browser layout verified 2026-12-19:** Headless Chromium at 1440x1000, 1024x900, and 390x844 (CDP device-metrics override) showed zero horizontal page overflow (`scrollWidth == innerWidth`), no console errors, the header clock wrapping cleanly at 390px, all five slider ticks (`1h 6h 12h 18h 24h`) visible, the fleet bar and single-line legend inside the viewport, and the trend chart rendered with real sample-time axis labels. The in-app browser check also showed no console errors and a working chart.
+- **Runtime verified 2026-12-27 (main stack):** `docker compose ps` shows all 10 services / 11 containers Up; the six services with healthchecks pass (`postgres`, `rabbitmq`, `redis`, `pushgateway`, `prometheus`, `grafana`); 0 restarts and 0 OOM kills were observed. `promtool check config` and `promtool check rules` succeed with 4 rules; all 5 Prometheus targets are UP; all 4 rules have health `ok` (inactive after the test window; `DockWatchFailedBatches` did fire during the bad-CSV dead-letter test and returned inactive after 5 minutes). `/`, `/terms`, `/api/health`, `/api/summary`, `/api/stations` (500), and `/api/trend?hours=24` (33 points) return 200; `hours=25` returns 422 and a missing station returns 404; `/ws` upgrades to 101 with a 500-station snapshot and 181 live `updates` messages during a manual ingestor cycle (`published=2, errors=0`). The complete automated suite reports **57 passed** (4 existing Pika deprecation warnings). Persistence across `docker compose restart postgres redis` retained identical counts (`station_readings=40170`, `fleet_totals=722`, `batches=722`, `dead_letters=0`, Redis `stations:latest=500`); the API briefly logged Redis/Postgres reconnect warnings after the restart, then `/api/health` returned `ok` and workers processed new batches. 7-day reading cleanup deleted an inserted 8-day-old probe row (worker log reported `Hourly retention cleanup deleted 28 old reading(s)`, including pre-existing expired rows); >24h staged-file cleanup deleted one expired probe file (`Cleaned up 1 expired staged file(s)`) while preserving `/staging/.state/handled_csv_files.json`. The end-to-end dead-letter test passed (`test_pipeline_dead_letter_end_to_end`). All 11 containers use `json-file` logging with `max-size=10m`, `max-file=3`. Grafana was recreated without deleting its volume; its `Last successful ingestion` panel (`expr: dockwatch_ingestor_last_success_timestamp_seconds * 1000`, unit `dateTimeAsIso`) returned a live millisecond value decoding to `2026-12-27T00:30:11Z`.
+- **Fresh-clone caveat (2026-12-24 audit):** A fresh clone with generated `.env` built successfully, but the first `docker compose -p dockwatch_audit up --build -d` exited with RabbitMQ unhealthy after logging `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces` (RestartCount=1). A second `docker compose -p dockwatch_audit up -d` started all services, and ingestion, API, WebSocket, and monitoring were verified. The root cause of the cookie permission failure was not established; do not describe fresh-clone startup as single-attempt verified.
+- **Not re-verified in the 2026-12-27 audit:** Live firing demos for `DockWatchWorkersDown`, `DockWatchIngestQueueBacklog` (loaded/healthy with `ingest.files` ready = 0; not live-saturated), and `DockWatchIngestStale`; a full `docker compose down` + `up -d` persistence cycle; main-stack campus CSV ingestion (an audit-clone manual cycle did not insert campus rows and the root cause was not established); P-05 browser layout/interaction checks at 1440/1024/390px; and a 12-24 hour soak run (not performed).
+- **Browser layout verified 2026-12-19 (historical P-04 only):** Headless Chromium at 1440x1000, 1024x900, and 390x844 (CDP device-metrics override) showed zero horizontal page overflow (`scrollWidth == innerWidth`), no console errors, the header clock wrapping cleanly at 390px, all five slider ticks (`1h 6h 12h 18h 24h`) visible, the fleet bar and single-line legend inside the viewport, and the trend chart rendered with real sample-time axis labels. The in-app browser check also showed no console errors and a working chart. This check predates the approved P-05 redesign and was not repeated in the 2026-12-27 audit.
 - **Implemented in earlier phases:** Phase 1 unit tests, Phase 2 Redis/worker integration, Phase 3 API/WebSocket, and Phase 4 dashboard remain covered by the passing suite.
 - **Scope note:** `WORKER_REPLICAS` defaults to `2`, and `DockWatchWorkersDown` uses the PRD's "below 2" threshold. If `WORKER_REPLICAS` is changed, update the threshold in `monitoring/prometheus/alerts.yml` to match. No unapproved technologies were added.
-- Dashboard access uses `${DASHBOARD_PORT:-8080}` (this environment used `55726` because host 8080 was occupied by an unrelated local server). The four API tests read `DASHBOARD_PORT`; set it to the active dashboard port when running them.
+- Dashboard access uses `${DASHBOARD_BIND_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${DASHBOARD_PORT:-8088}` (loopback-only by default); the local `.env` uses `DASHBOARD_PORT=8088` and the local example uses the same default. The API tests read `DASHBOARD_PORT`; set it to the active dashboard port when running them.
 
 ## Troubleshooting
 
@@ -178,32 +180,33 @@ pytest -v
 
 - **API credits:** Data provided by Lyft Bike (formerly Bay Wheels) via GBFS, and Santander Cycles via CityBikes API. Campus CSV files are local test data only.
 - **Known limitations:**
-  - Dashboard port 8080 may conflict with other services on Windows; local `.env` uses `DASHBOARD_PORT=55726`.
+  - The dashboard binds to loopback by default (`127.0.0.1:8088`); a public cloud port mapping would require changing `DASHBOARD_BIND_ADDRESS` (not done or verified). Host port 8080 may conflict with other services on Windows; the default is now 8088.
   - Prometheus alert rules are visible in Prometheus (`/alerts`, `/api/v1/rules`) and Grafana; the Grafana-managed rules endpoint returns `{}` because rules are provisioned in Prometheus.
-  - Trend data is aggregated as the latest batch per 5-minute bucket per source; this was verified against independent SQL with real data.
+  - Trend data is aggregated as the latest batch per 5-minute bucket per source; `/api/trend?hours=24` returned 200 with 33 points on 2026-12-27. The exact SQL cross-check against independent SQL was last recorded on 2026-12-19 and was not repeated in the 2026-12-27 audit.
   - `WORKER_REPLICAS` default of 2 sets the workers-down alert threshold; changing replicas requires updating the alert rule.
   - Pushgateway has no persistence volume; restarting Pushgateway clears pushed metrics and triggers the stale-ingest `absent()` alert.
-  - At 390px the fleet legend stays one line and scrolls horizontally inside its box; the header clock wraps to its own row.
+  - At 390px the fleet legend stays one line and scrolls horizontally inside its box; the header clock wraps to its own row (historical P-04 browser observation; not re-verified after the P-05 redesign).
+  - No 12-24 hour soak test and no AWS/Azure deployment have been performed or verified.
 
 ## Soak Baseline (Task 10)
 
-Measured baseline after stack restore on 2026-12-19 04:51 UTC (local 09:51 +05:00):
+Measured snapshot on 2026-12-27 around 00:38 UTC (not a 12-24 hour soak):
 
 | Metric | Value | Command |
 |--------|-------|---------|
-| Container memory (`docker stats --no-stream`) | grafana 272.9MiB/768MiB; rabbitmq 95.44MiB/384MiB; postgres 61.06MiB/256MiB; prometheus 53.04MiB/192MiB; api 48.05MiB/192MiB; worker-1 36.68MiB/128MiB; worker-2 36.72MiB/128MiB; redis 10.45MiB/128MiB; pushgateway 10.3MiB/64MiB; dashboard 8.33MiB/64MiB; ingestor 8MiB/128MiB | `docker stats --no-stream` |
-| `docker system df` | Images 4.091GB (11 active); Local Volumes 333.6MB (6 active; 12 total including clean-clone test volumes); Build Cache 981.8MB | `docker system df` |
-| Volume names | `bonus_project_{postgres,rabbitmq,redis,staging,prometheus,grafana}_data` | `docker volume ls --filter name=bonus_project` |
-| Row counts: station_readings | 101568 | `docker compose exec -T postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "SELECT COUNT(*) FROM station_readings;"'` |
-| Row counts: fleet_totals | 440 | same psql method |
-| Row counts: batches | 440 | same psql method |
+| Container memory (`docker stats --no-stream`) | grafana 258.4MiB/768MiB; rabbitmq 137.1MiB/384MiB; postgres 45.4MiB/256MiB (startup had shown 153.1MiB); prometheus 117.2MiB/192MiB; api 48.59MiB/192MiB; worker-1 35.46MiB/128MiB; worker-2 35.49MiB/128MiB; redis 6.93MiB/128MiB; pushgateway 18.3MiB/64MiB; dashboard 8.05MiB/64MiB; ingestor 9.87MiB/128MiB | `docker stats --no-stream` |
+| `docker system df` | Images 3.753GB (10 active); Containers 11 active (192.5kB); Local Volumes 730.3MB (6 active; 18 total including retained audit volumes); Build Cache 992.7MB | `docker system df` |
+| Volume names | Active main stack: `bonus_project_{postgres,rabbitmq,redis,staging,prometheus,grafana}_data`; retained audit volumes: `dockwatch_audit_*` | `docker volume ls` |
+| Row counts: station_readings | 41422 | `docker compose exec -T postgres psql -U dockwatch -d dockwatch -At -c "SELECT count(*) FROM station_readings;"` |
+| Row counts: fleet_totals | 730 | same psql method |
+| Row counts: batches | 730 (all `done`) | same psql method |
 | Row counts: dead_letters | 0 | same psql method |
-| Queue depth: ingest.files | ready = 0 | Prometheus query `rabbitmq_queue_messages_ready{queue="ingest.files"}` |
-| Restart counts per container | 0 restarts, 0 OOM kills across all 11 containers | `docker inspect --format "{{.Name}} restart={{.RestartCount}} oom={{.State.OOMKilled}}" ...` |
-| Prometheus retention setting | 7d (`--storage.tsdb.retention.time=7d`) | `docker compose exec prometheus promtool check config /etc/prometheus/prometheus.yml` and Compose command args |
+| Queue depth: ingest.files | ready = 0, unacked = 0, consumers = 2 (ingest.dead also 0/0/2) | `rabbitmqctl -q list_queues name messages_ready messages_unacknowledged consumers` |
+| Restart counts per container | 0 restarts, 0 OOM kills across all 11 containers at inspection (manual restarts performed during audit were postgres, redis, and both workers) | `docker inspect --format "{{.Name}} restart={{.RestartCount}} oom={{.State.OOMKilled}}" ...` |
+| Prometheus retention setting | 7d (`--storage.tsdb.retention.time=7d`; runtime reports `1w`) | `promtool check config` and runtime info API |
 | Per-service memory limits | postgres 256m; rabbitmq 384m; redis 128m; ingestor 128m; api 192m; dashboard 64m; worker 128m (each replica); pushgateway 64m; prometheus 192m; grafana 768m | `docker compose config` |
 
-**Post-soak check list** (after 12-24 hour run, compare against baseline):
+**Post-soak check list** (after 12-24 hour run, compare against baseline; not performed):
 - [ ] No unexpected container restarts
 - [ ] Memory usage within expected bounds
 - [ ] Row counts stable or growing as expected
@@ -215,7 +218,7 @@ Measured baseline after stack restore on 2026-12-19 04:51 UTC (local 09:51 +05:0
 
 ## Azure Deployment
 
-Azure deployment was not completed for this phase. The infrastructure is designed for Docker Desktop on Windows (WSL2 backend) and may be adapted for Azure Container Apps or Azure Kubernetes Service with appropriate network and volume configuration changes. Consult the Azure documentation for platform-specific adjustments.
+Azure deployment was not completed for this phase. The infrastructure is designed for Docker Desktop on Windows (WSL2 backend) and may be adapted for Azure Container Apps or Azure Kubernetes Service with appropriate network and volume configuration changes. Consult the Azure documentation for platform-specific adjustments. AWS deployment was also not performed or verified; before any public cloud deployment, the loopback-only dashboard binding and the fresh-clone RabbitMQ first-start failure must be reviewed.
 
 ## Ownership Split
 

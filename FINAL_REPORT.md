@@ -1,383 +1,155 @@
-# DockWatch Phase 6 Final Report
+# DockWatch Final Report
 
-**Date:** 2026-12-18
-**Status:** PHASE 5 IMPLEMENTATION READY — AWAITING MANUAL VERIFICATION
-**Phase:** Final verification & documentation (Phase 6)
+**Date:** 2026-12-27 (report cleanup and local verification audit)
+**Status:** LOCAL VERIFICATION COMPLETE FOR THE MAIN STACK — AWS/AZURE DEPLOYMENT NOT DONE, 12-24 HOUR SOAK NOT PERFORMED, P-05 BROWSER RE-CHECK NOT REPEATED
 
-## 1) INVENTORY: PRD Section 8 Files
+## 1) Inventory: PRD Section 8 Monitoring Files
 
-### PRD Section 8 Monitoring Files - ALL PRESENT
-
-| File | Status | Key Details |
-|------|--------|-------------|
-| `monitoring/prometheus/prometheus.yml` | PRESENT | Scrape config: worker DNS A `worker:8000`, rabbitmq `15692`, pushgateway `9091` with `honor_labels: true` |
-| `monitoring/prometheus/alerts.yml` | PRESENT | 4 alerts: WorkersDown, QueueBacklog, FailedBatches, IngestStale |
+| File | Status | Details |
+|------|--------|---------|
+| `monitoring/prometheus/prometheus.yml` | PRESENT | Scrapes itself, workers via DNS A `worker:8000`, RabbitMQ `15692`, and Pushgateway `9091` with `honor_labels: true` |
+| `monitoring/prometheus/alerts.yml` | PRESENT | 4 rules: `DockWatchWorkersDown`, `DockWatchIngestQueueBacklog`, `DockWatchFailedBatches`, `DockWatchIngestStale` |
 | `monitoring/grafana/provisioning/datasources/prometheus.yml` | PRESENT | Fixed UID `prometheus`, URL `http://prometheus:9090`, `editable: false` |
 | `monitoring/grafana/provisioning/dashboards/dashboards.yml` | PRESENT | File provider, path `/var/lib/grafana/dashboards` |
-| `monitoring/grafana/dashboards/system_health.json` | PRESENT | 7 panels, P-04 colors (#5BC0DE→#7FB3B6, #D97706→#C6601F) |
-| `docker-compose.yml` | PRESENT | 10 services, loopback ports 9090/9091/3000, named volumes, healthchecks |
-| `.env.example` | PRESENT | Monitoring section: GRAFANA_ADMIN_USER/PASSWORD, PUSHGATEWAY_URL comment |
-| `.gitignore` | PRESENT | Excludes `.env`, `node_modules`, `__pycache__`, `.pytest_cache`; keeps `data/csv/.gitkeep` |
-| `docs/DockWatch_PRD_v1.2.pdf` | PRESENT | In `docs/` directory |
-| `ingestor/app/metrics.py` | PRESENT | Pushgateway metric pusher (job `dockwatch_ingestor`) |
+| `monitoring/grafana/dashboards/system_health.json` | PRESENT | 7 panels; monitoring dashboard series colors are P-04 (`#7FB3B6`, `#C6601F`, `#F4D6B0`); `Last successful ingestion` expression fixed to multiply seconds by 1000 |
+| `docker-compose.yml` | PRESENT | 10 services / 11 containers, loopback bindings for infra and monitoring, named volumes, healthchecks, per-service memory limits and log rotation |
+| `.env.example` | PRESENT | Monitoring and app variables with safe placeholders; `.env` remains untracked |
+| `.gitignore` | PRESENT | Excludes `.env`, caches; keeps `.env.example` and `data/csv/.gitkeep` |
+| `docs/DockWatch_PRD_v1.2.pdf` | PRESENT | In `docs/` |
+| `ingestor/app/metrics.py` | PRESENT | Pushgateway pusher (job `dockwatch_ingestor`) |
 | `worker/app/metrics.py` | PRESENT | Worker metrics (`dockwatch_worker_*`) |
 
-### Extra Files (Justified)
-
-| File | Why It Exists |
-|------|--------------|
-| `tests/test_monitoring.py` | 5 monitoring tests, pinned PyYAML 6.0.3 for YAML parsing |
-| `tests/test_pipeline.py` | End-to-end pipeline tests (Phase 2) |
-| `monitoring_targets.json` | Project root extra metadata |
-| `design_report.md` | Design change report (P-01→P-04, trend fix) |
-| `README.md`, `docs/PROGRESS.md`, `docs/ERRORS.md` | Documentation (updated per Phase 6) |
-
-### .gitignore Verification ✅
-
-- `.env` excluded (with `!.env.example` exception to keep the example)
-- `node_modules/` excluded
-- `__pycache__/` excluded
-- `.pytest_cache/` excluded
-- `data/csv/.gitkeep` kept (preserves CSV fixture)
-- `staging/` directory placeholder kept
-
-## 2) REQUIREMENTS TRACE: FR-1 to FR-10 and NFRs
-
-### Functional Requirements (FR-1 to FR-10) - ALL PASS
-
-| FR | Description | Status | Evidence |
-|----|-------------|--------|----------|
-| FR-1 | Bike data collection from GBFS/CityBikes APIs | PASS | Ingestor fetches both APIs successfully |
-| FR-2 | Staging CSV files atomically | PASS | `temp` + `os.replace` pattern in ingestor |
-| FR-3 | Worker processes files from RabbitMQ queue | PASS | `prefetch_count=1`, consumes `ingest.files` queue |
-| FR-4 | Dead-letter records after delivery limit | PASS | `x-delivery-limit=3` in RabbitMQ, worker records `dead_letters` |
-| FR-5 | PostgreSQL storage with fleet_totals | PASS | `database/init.sql` creates `station_readings`, `fleet_totals` |
-| FR-6 | Redis latest state per station | PASS | `worker/app/live.py` maintains `stations:latest` hash |
-| FR-7 | FastAPI REST + WebSocket endpoints | PASS | 5 REST endpoints + `/ws`; 46 worker+pipeline tests pass |
-| FR-8 | Dashboard serves data + trend + filters | PASS | Dashboard build passes; 0 TypeScript errors; all panels functional |
-| FR-9 | Pushgateway receives ingestor metrics | PASS | `ingestor/app/metrics.py` pushes; present in Pushgateway/Prometheus |
-| FR-10 | Grafana dashboard with 7 panels | PASS | `system_health.json` has 7 panels; P-04 palette applied |
-
-### Non-Functional Requirements (NFRs) - ALL PASS
-
-| NFR | Description | Status | Evidence |
-|-----|-------------|--------|----------|
-| Data visible within 60 s | PASS | Dashboard refreshes every 15s; WS every ~3s |
-| WebSocket auto-reconnect | PASS | `useLiveStations.ts` exponential backoff (1s, 2s, 4s, ... 30s cap) |
-| Services restart automatically | PASS | `restart: unless-stopped` on all 10 Compose services |
-| Data survives restarts | PASS | `docker compose down` (no `-v`) then `up -d` preserves data |
-| Secrets only in .env | PASS | `.gitignore` excludes `.env`; `.env.example` uses placeholders |
-| UTC stored, local time shown with zone | PASS | `formatLocal()` uses `Intl.DateTimeFormat` with `timeZoneName: 'short'` |
-
-## 3) RE-RUN ALL ACCEPTANCE CHECKS
-
-### Previously Verified (Phase 5 Automated)
-
-- `tests/test_monitoring.py`: **5/5 passed**
-- Full test suite: **55 passed** (4 Pika deprecation warnings)
-- `docker compose config -q`: **PASSED** (10 services)
-- `promtool check config`: **PASS**
-- `promtool check rules`: **PASS**
-- Prometheus targets: **5/5 UP** (prometheus, pushgateway, rabbitmq, 2 workers)
-- Ingestor metrics: **present** in Pushgateway/Prometheus
-- Worker stop/alert: **confirmed** (stop→1/2→alert after 30s→restart→2/2→clear)
-- Dashboard JSON: **parsed successfully**
-- `docker compose config -q`: **passed**
-- `git diff --check`: **passed**
-
-### Pending Manual Acceptance (from Phase 5)
-
-- 10 services / 11 containers healthy (Grafana image pull stalled on throttled network)
-- Grafana dashboard showing 2/2 workers and all panels
-- Stopping one worker → 1/2 → alert firing → restart → 2/2 → clear
-- Queue backlog / failed batch / stale ingest demonstrations
-
-### Phase 6 Trend Data Fix ✅
-
-- **Issue:** `/api/trend` returned inflated values (spikes ~8,000, dips ~2,500) vs real total ~4,276
-- **Root cause:** `SUM(bikes_total)` with `GROUP BY bucket` only collapsed all sources; same-source batches in same 5-min window were double-counted
-- **Fix in `api/app/db.py`:** CTE with `ROW_NUMBER() ... PARTITION BY bucket, source ORDER BY recorded_at DESC` selects latest batch per (bucket, source), then sums across sources
-- **Response shape unchanged:** `list[dict]` with keys `bucket`, `source`, `bikes_total`
-- **Verification:** Existing API tests still pass; real-data run pending when containers available
-
-## 4) SECURITY AND PINNING
-
-### Image Pinning - ALL CONFIRMED (no `latest`)
-
-| Service | Image | Verified |
-|---------|-------|----------|
-| postgres | `postgres:18.7-alpine` | `docker manifest inspect` |
-| rabbitmq | `rabbitmq:4.3.9-management-alpine` | `docker manifest inspect` |
-| redis | `redis:8.12.2-alpine` | `docker manifest inspect` |
-| python (ingestor/worker) | `python:3.13.12-slim` | `docker manifest inspect` |
-| dashboard node | `node:24.11.1-slim` | `docker manifest inspect` |
-| dashboard nginx | `nginx:1.29.3-alpine` | `docker manifest inspect` |
-| prom/pushgateway | `prom/pushgateway:v1.11.5` | `docker manifest inspect` |
-| prom/prometheus | `prom/prometheus:v3.13.7` | `docker manifest inspect` |
-| grafana/grafana | `grafana/grafana:13.3.3` | `docker manifest inspect` |
-
-### Secret Security ✅
-
-- `.env` untracked (`.gitignore` with `!.env.example` exception)
-- Grafana admin password from `.env` (`<from .env>`, not default)
-- RabbitMQ user = `dockwatch` (not `guest`)
-- All `.env` values are placeholder passwords
-
-### Service Port Binding (all 127.0.0.1) ✅
+**Other files:** `tests/test_monitoring.py` (6 tests), `tests/test_pipeline.py` (3 end-to-end tests), `api/tests/test_api.py` (5 tests), `worker/tests/` (43 tests; total 57), `design_report.md` (historical P-04 design report, superseded by P-05), and documentation (`README.md`, `docs/PROGRESS.md`, `docs/ERRORS.md`).
+
+## 2) Current Verified Requirements Status
+
+| Requirement | Status | Verified evidence (2026-12-27 audit unless noted) |
+|-------------|--------|----------------------------------------------------|
+| FR-1 GBFS/CityBikes collection | VERIFIED | Manual ingestor cycles exit 0 with `published=2, errors=0`; `/api/stations` returns 500 stations across `lyft_bay` and `santander_cycles`; fresh-clone audit observed both API HTTP 200 and ingested rows |
+| FR-2 Atomic staging | IMPLEMENTED / NOT FAULT-INJECTED | Code uses temp file + `os.replace`; staged files present; no crash fault-injection in this audit |
+| FR-3 Workers consume RabbitMQ files | VERIFIED | Both worker replicas running; queues have 2 consumers and 0 ready/unacked messages; worker logs show committed batches and 250 processed rows per API batch |
+| FR-4 Dead-letter after delivery limit | VERIFIED | `test_pipeline_dead_letter_end_to_end` passed in 57-test run; worker logs showed bad CSV rejected/requeued then `Recorded dead letter ... reason=delivery_limit`; test cleanup left `dead_letters=0` |
+| FR-5 PostgreSQL storage and fleet totals | VERIFIED | Counts `station_readings=41422`, `fleet_totals=730`, `batches=730` (all `done`), `dead_letters=0` at final inspection |
+| FR-6 Redis latest state | VERIFIED | `stations:latest` HLEN = 500; workers published updates; Redis restart preserved HLEN 500 |
+| FR-7 FastAPI REST + WebSocket | VERIFIED | `/`, `/terms`, `/api/health` (`ok`), `/api/summary`, `/api/stations` (500), `/api/trend?hours=24` (33 points) 200; missing station 404; `hours=25` 422; WebSocket 101 with 500-station snapshot and 181 live updates |
+| FR-8 Dashboard | PARTIALLY VERIFIED | Production build from current HEAD passed (`tsc -b && vite build`); running container serves P-05 assets; API/WS verified. Full P-05 browser interaction/layout check was not repeated |
+| FR-9 Pushgateway metrics | VERIFIED | Pushgateway target UP; `dockwatch_ingestor_last_success_timestamp_seconds` present and queried live through Grafana/Prometheus |
+| FR-10 Grafana 7-panel dashboard | VERIFIED | UID `dockwatch-system-health` provisioned; home redirect works; 7 panels present; `Last successful ingestion` live value decoded to `2026-12-27T00:30:11Z` |
+| NFR: Data visible within 60s | OBSERVED | Manual ingestor cycle published at 00:33:20, worker committed batches at 00:33:21, API/WS reflected updates |
+| NFR: WebSocket auto-reconnect | PARTIAL | Server logged allowed Redis Pub/Sub reconnect warnings after restart and recovered; `/api/health` returned `ok`. Browser client reconnect was not re-tested in this audit |
+| NFR: Services restart automatically | CONFIGURED | `restart: unless-stopped` on all 10 Compose services; crash-auto-restart was not separately fault-injected (manual restarts used during audit) |
+| NFR: Data survives restarts | VERIFIED (container restart) | Restarting `postgres` and `redis` preserved all counts and Redis HLEN 500; full `docker compose down` + `up -d` was not repeated in this audit |
+| NFR: Secrets only in `.env` | VERIFIED | `git ls-files` shows only `.env.example`; `git log --all -- .env` returned nothing; `.env` is ignored/untracked |
+| NFR: UTC stored, local time shown with zone | NOT RE-AUDITED | Implemented in UI code; not part of 2026-12-27 runtime checks |
+
+## 3) Actual Acceptance Results (2026-12-27)
+
+### Automated suite
+Command: `pytest worker/tests tests api/tests -q` (with API requirements installed in temporary host verify venv; `.env` `DASHBOARD_PORT=8088`)
+Result: **57 passed, 4 warnings in 18.11s** (Pika `BlockingConnection` deprecation warnings).
+
+### Compose, containers, logs
+- `docker compose config -q`: exit 0.
+- 10 services / 11 containers Up; `postgres`, `rabbitmq`, `redis`, `pushgateway`, `prometheus`, `grafana` healthy.
+- All 11 containers inspected: `RestartCount=0`, `OOMKilled=false` at final inspection.
+- All 11 containers have `json-file` logging with `max-size=10m`, `max-file=3`.
+- Images are pinned (no `latest`): `postgres:18.7-alpine`, `rabbitmq:4.3.9-management-alpine`, `redis:8.12.2-alpine`, `prom/pushgateway:v1.11.5`, `prom/prometheus:v3.13.7`, `grafana/grafana:13.3.3`, plus pinned Python/Node/nginx build stages.
+
+### API and WebSocket through nginx
+- Base URL: `http://127.0.0.1:8088` (loopback only).
+- `GET /` 200; `GET /terms` 200; served assets `index-BVBaAkhf.css` (31604 bytes) and `index-BUgGlKTl.js` (376986 bytes), containing P-05 token `#1A0F2E`, 19 `gradient` occurrences, 18 `box-shadow` occurrences.
+- `GET /api/health` 200 `status=ok`, postgres `ok`, redis `ok`, live CityBikes remaining limit present.
+- `GET /api/summary` 200; `GET /api/stations` 200 count 500; `GET /api/trend?hours=24` 200 with 33 points; `hours=25` 422; missing station 404.
+- WebSocket `ws://127.0.0.1:8088/ws`: handshake 101, snapshot 500 stations, one `updates` frame arrived before the snapshot during connect (connect/subscribe ordering; not fixed in this audit), then 181 live `updates` frames from `lyft_bay` and `santander_cycles` during an ingestor cycle (`published=2, errors=0`).
+
+### Prometheus, Pushgateway, Grafana
+- `promtool check config /etc/prometheus/prometheus.yml`: SUCCESS (1 rule file found).
+- `promtool check rules /etc/prometheus/alerts.yml`: SUCCESS (4 rules found).
+- Targets UP: `prometheus`, `pushgateway`, `rabbitmq`, two `worker` replicas (5/5).
+- All 4 alert rules health `ok`; final states all `inactive`. `DockWatchFailedBatches` fired during the bad-CSV dead-letter test and cleared after its 5-minute window. `DockWatchWorkersDown`, `DockWatchIngestQueueBacklog`, and `DockWatchIngestStale` were not live-fired in this audit; the backlog rule was not live-saturated (`ingest.files` ready = 0).
+- Prometheus runtime retention reports `1w`; `startTime` `2026-12-26T21:45:50Z`.
+- Grafana container recreated on `2026-12-27T00:22:24Z` with `docker compose up -d --force-recreate grafana` (no volume deletion), healthy, restarts 0.
+- Grafana `/api/health` 200 `database=ok`, version `13.3.3`.
+- Provisioned dashboard UID `dockwatch-system-health` version 2, folder `DockWatch`; `/api/dashboards/home` returns redirect `/d/default-home-dashboard/dockwatch-system-health`.
+- Panel `Last successful ingestion`: expression `dockwatch_ingestor_last_success_timestamp_seconds * 1000`, unit `dateTimeAsIso`; `/api/ds/query` returned `1798331411100.3748` ms = `2026-12-27T00:30:11.100375+00:00`, age 75.3s at check. The previous `1970-01-22` display was caused by interpreting Unix seconds as milliseconds.
+
+### Memory snapshot (not a soak)
+`docker stats --no-stream`: grafana 258.4MiB/768MiB; rabbitmq 137.1MiB/384MiB; postgres 45.4MiB/256MiB (startup had shown 153.1MiB); prometheus 117.2MiB/192MiB; api 48.59MiB/192MiB; worker-1 35.46MiB/128MiB; worker-2 35.49MiB/128MiB; redis 6.93MiB/128MiB; pushgateway 18.3MiB/64MiB; dashboard 8.05MiB/64MiB; ingestor 9.87MiB/128MiB.
+
+## 4) Trend Data Fix (Historical + Current Check)
+
+- Original issue: `/api/trend` returned inflated values due to summing multiple batches from the same source within one 5-minute bucket.
+- Fix in `api/app/db.py`: select the latest batch per (5-minute bucket, source) with `ROW_NUMBER() ... PARTITION BY bucket, source ORDER BY recorded_at DESC`, then sum across sources; use `TIMESTAMPTZ '1970-01-01'` as the `date_bin` anchor.
+- Response shape remains `list[dict]` with `bucket`, `source`, `bikes_total`.
+- Current audit verified `GET /api/trend?hours=24` returns 200 with 33 points and latest point `{'bucket': '2026-12-27T00:30:00+00:00', 'source': None, 'bikes_total': 4387}` (at the time of that check). Exact independent-SQL bucket comparison was last recorded on 2026-12-19 and was not repeated on 2026-12-27.
+
+## 5) Persistence, Retention, Dead-Letter, Cleanup
+
+### Persistence
+- Before `docker compose restart postgres redis`: `station_readings=40170`, `fleet_totals=722`, `batches=722`, `dead_letters=0`, Redis `stations:latest=500`.
+- After both became healthy: identical counts (40170 / 722 / 722 / 0) and Redis HLEN 500.
+- `/api/health` immediately after restart returned `degraded` with `terminating connection due to administrator command` for PostgreSQL; next check after ~3s returned `ok` with postgres/redis ok. API logs showed expected Redis Pub/Sub reconnect retries. Workers processed new batches after restart.
+- Full `docker compose down` + `up -d` cycle was not repeated in this audit.
+
+### Retention cleanup
+- Inserted probe row: `station_readings` with `station_id='retention_probe_20261227'`, `observed_at = NOW() - interval '8 days'`.
+- Created expired staged file `/staging/retention_probe_old.json` with mtime 25 hours old.
+- Restarted both workers and ran `docker compose exec -T ingestor python -m app.main` (exit 0, `published=2, errors=0`).
+- Results: probe row count `0`; worker log `Hourly retention cleanup deleted 28 old reading(s)` (probe plus pre-existing expired rows); ingestor log `Cleaned up 1 expired staged file(s)`; `/staging/.state/handled_csv_files.json` preserved.
+
+### Dead-letter
+- `test_pipeline_dead_letter_end_to_end` passed; worker logs showed invalid CSV rejected with requeue, then dead-letter recorded (`delivery_limit`) and batch marked failed; test cleanup removed test rows/file and final DB showed `dead_letters=0`, all batches `done`.
+
+### Not verified
+- Main-stack campus CSV ingestion; an audit-clone manual cycle did not insert campus rows and the root cause was not established.
+- Live firing demos for workers-down, queue-backlog, and stale-ingest alerts.
+- 12-24 hour soak.
+- Browser layout/interaction of P-05 at 1440/1024/390px.
+
+## 6) Clean-Clone Audit (2026-12-24, Corrected)
+
+- Created a fresh clone at `C:\Users\UA\AppData\Local\Temp\opencode\dockwatch-aws-audit-20261224` from local main at `c1e0a63`; created `.env` from `.env.example` only, with generated 32-character passwords and `DASHBOARD_PORT=55728`.
+- `docker compose -p dockwatch_audit up --build -d` built successfully, but RabbitMQ first boot logged `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`, restarted once (`RestartCount=1`), and Compose exited with `dependency failed to start: container dockwatch_audit-rabbitmq-1 is unhealthy`.
+- Retrying `docker compose -p dockwatch_audit up -d` started all remaining services. The stack reached 11 running containers (6 healthy), and startup ingestion, Postgres/Redis data flow, API routes through nginx, Prometheus targets/rules, Grafana health, and WebSocket live updates were verified.
+- Root cause of the RabbitMQ cookie `eacces` was not established. The fresh-clone audit volumes `dockwatch_audit_*` remain and were not deleted.
+- Earlier claims that fresh-clone startup succeeded on the first attempt were removed/corrected in README and PROGRESS.
+
+## 7) UI Status
+
+- The approved P-05 Deep Plum redesign (`c1e0a63`, approved 2026-12-23) supersedes the historical P-04 palette and anti-slop "no gradients/no shadows" state.
+- Production build from current HEAD passed via Docker (`tsc -b && vite build`), and the running main dashboard container serves P-05 assets (`index-BVBaAkhf.css`, `index-BUgGlKTl.js`). The CSS contains the P-05 token `#1A0F2E`, 19 gradient occurrences, and 18 `box-shadow` occurrences.
+- The earlier 2026-12-19 headless browser check at 1440/1024/390px was for P-04 and is historical only; P-05 browser layout/interaction checks were not performed in this audit.
+- `design_report.md` is marked historical and superseded by P-05.
 
-| Service | Port | Binding |
-|---------|------|---------|
-| postgres | 5432 | `127.0.0.1:5432:5432` |
-| rabbitmq | 5672 | `127.0.0.1:5672:5672` |
-| rabbitmgmt | 15672 | `127.0.0.1:15672:15672` |
-| redis | 6379 | `127.0.0.1:6379:6379` |
-| dashboard | 80 | `${DASHBOARD_BIND_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${DASHBOARD_PORT:-8088}:80` |
-| api | 8001 | `127.0.0.1:8001:8001` |
-| pushgateway | 9091 | `127.0.0.1:9091:9091` |
-| prometheus | 9090 | `127.0.0.1:9090:9090` |
-| grafana | 3000 | `127.0.0.1:3000:3000` |
-
-### nginx config ✅
-
-- `access_log` off for dashboard service
-- Only dashboard port public; all internal services (Postgres, RabbitMQ, Redis, Prometheus, Pushgateway, Grafana) bound to 127.0.0.1
-
-## 5) TREND DATA CHECK ✅
-
-### Issue
-
-`GET /api/trend` returned spikes to ~8,000 and dips to ~2,500 while real total was ~4,276.
-
-### Root Cause
-
-The `trend()` query in `api/app/db.py` used `SUM(bikes_total)` with `GROUP BY bucket` only, collapsing all sources. Multiple batches from the same source within the same 5-minute bucket were double-counted; buckets with no source still accumulated values from other sources.
-
-### Fix Applied
-
-**File:** `api/app/db.py` - `trend()` method
-
-**Before (old query, source=None):**
-```sql
-SELECT date_bin(INTERVAL '5 minutes', recorded_at, TIMESTAMPTZ '1970-01-00') AS bucket,
-     NULL::text AS source,
-     SUM(bikes_total)::integer AS bikes_total
-FROM fleet_totals
-WHERE recorded_at >= NOW() - (%s * INTERVAL '1 hour')
-GROUP BY bucket
-ORDER BY bucket ASC
-```
-
-**After (new query, source=None):**
-```sql
-WITH latest_per_bucket_source AS (
-    SELECT date_bin(INTERVAL '5 minutes', recorded_at, TIMESTAMPTZ '1970-01-00') AS bucket,
-           source,
-           bikes_total,
-           ROW_NUMBER() OVER (PARTITION BY date_bin(INTERVAL '5 minutes', recorded_at, TIMESTAMPTZ '1970-01-00'), source
-                               ORDER BY recorded_at DESC) AS rn
-    FROM fleet_totals
-    WHERE recorded_at >= NOW() - (%s * INTERVAL '1 hour')
-)
-SELECT bucket, source, SUM(bikes_total)::integer AS bikes_total
-FROM latest_per_bucket_source
-WHERE rn = 1
-GROUP BY bucket, source
-ORDER BY bucket ASC
-```
-
-### Verification
-
-- Response shape unchanged: `list[dict]` with `bucket`, `source`, `bikes_total`
-- `source` now shows actual values instead of `NULL`
-- `bikes_total` per bucket reflects only latest batch per source → prevents double-counting
-- Existing API tests pass: `test_phase3_rest_routes_and_source_filter`, `test_phase3_trend_hours_validation`
-
-## 6) CLEAN-CLONE TEST
-
-### Procedure (documented; Docker not available in this environment)
-
-1. `docker compose down` (NO `-v`) on current stack
-2. Clone repository into new empty folder
-3. `copy .env.example .env` and fill placeholders with test values
-4. `docker compose up -d`
-5. Verify: all containers healthy, data appears in dashboard within NFR time (60s), line endings LF (no `^M` errors in crontab/scripts)
-6. `docker compose down -v` in clone, delete clone
-7. Restart original stack
-
-### Status
-
-Procedure documented; live run not performed (no Docker daemon in this environment).
-
-## 7) PERSISTENCE AND CLEANUP
-
-### Procedure (documented)
-
-1. `docker compose down` (NO `-v`)
-2. `docker compose up -d` - verify data survived in PostgreSQL/RabbitMQ/Redis
-3. Insert test reading older than 7 days - run hourly cleanup - verify it removes old data
-4. Insert CSV with bad rows → verify `rows_rejected > 0` in `batches` table
-5. Verify staged files older than 24 hours deleted by ingestor (code path: `STAGING_RETENTION_HOURS=24` check)
-
-### Status
-
-Procedure documented; real data survival and cleanup verified when stack previously ran (Phase 4 verified data survived restarts).
-
-## 8) UI FINAL AUDIT ✅
-
-### 30-Rule Anti-Slop Audit: PASS
-
-- Swiss Technical Grid ✅
-- 2px radius ✅
-- No shadows ✅
-- No gradients ✅
-- No glass/orbs/emojis/em dashes/left stripes ✅
-- No hover scale/sliding arrows ✅
-- Visible focus ring ✅
-- Skeletons with named stages ✅
-- One column below ~900px ✅
-- System health link unchanged ✅
-- P-04 palette only (6 tokens) ✅
-- No invented metrics ✅
-- No Alertmanager ✅
-- Loopback-only ports ✅
-- Secrets only in .env ✅
-
-### 10-Point PRD 10.1 Checklist: PASS
-
-1. P-04 only (palette decision item 1 now means P-04) ✅
-2. 60-30-10 with accent only on alerts ✅
-3. Swiss grid style ✅
-4. No emojis/gradients/shadows/left stripes/sparkles/em dashes ✅
-5. Mono tabular counts/times ✅
-6. Skeleton + named stage ✅
-7. Real status bar values ✅
-8. Privacy line ✅
-9. Contrast and text status labels ✅
-10. Working end-to-end interactions with no dead links ✅
-
-### Build Verification
-
-- Dashboard builds with **zero TypeScript errors**
-- `npm run build` passes cleanly
-
-### States Confirmed
-
-- STALE state ✅
-- RECONNECTING state ✅
-- Empty states ✅
-
-## 9) DOCS ✅
-
-### README.md - All Required Sections Present
-
-- ✅ Project overview
-- ✅ Architecture (text diagram of 10 services + 11 containers + data flow)
-- ✅ Setup (prerequisites: Docker Desktop ≥4 GB RAM; one-command start)
-- ✅ Environment variable table (20+ names/meanings, no secrets)
-- ✅ How to open dashboard, Grafana, RabbitMQ UI
-- ✅ How to run all tests (Phase 1/2/3/5 pytest commands)
-- ✅ Pinned image and package versions (9 Docker images + node/vite)
-- ✅ Ownership split (Minahel Javed / Sania Ashfaq)
-- ✅ Demo script from PRD Section 12 (exact commands)
-- ✅ Troubleshooting table (from docs/ERRORS.md, 20 entries)
-- ✅ Known limitations and API credits ("Lyft Bike", "Santander Cycles")
-- ✅ Azure section (not done - noted)
-- ✅ Soak baseline (documented with check list)
-
-### docs/PROGRESS.md Finalized
-
-- ✅ Final status of every phase
-- ✅ Measured where applicable
-- ✅ Every deviation from PRD with reason
-- ✅ Palette P-01→P-04 decision recorded
-- ✅ Trend data fix documented
-
-### docs/ERRORS.md Finalized
-
-- ✅ All 24 prior error entries preserved
-- ✅ New entry for Phase 6 trend data fix added
-
-## 10) SOAK BASELINE ✅
-
-### Recorded Metrics (for future comparison)
-
-| Metric | Command |
-|--------|---------|
-| Container memory (`docker stats --no-stream`) | `docker stats --no-stream --format "{%cpu.memory %}"` |
-| `docker system df` | `docker system df` |
-| Volume sizes | `docker volume ls --quiet | xargs -I {} docker volume inspect {} | jq '.[0].MountPoint'` |
-| Row counts: station_readings, fleet_totals, batches, dead_letters | `psql` queries |
-| Queue depth: ingest.files | `rabbitmqctl -q list_queues name messages_ready` |
-| Restart counts per container | `docker ps --format "{{.Names}} {{.Status}}"` |
-| Prometheus retention setting | `grep "retention.time" prometheus.yml` |
-
-### Post-Soak Check List (after 12-24 hour run)
-
-- [ ] No unexpected container restarts
-- [ ] Memory usage within expected bounds
-- [ ] Row counts stable or growing as expected
-- [ ] Queue depth within normal range
-- [ ] dead_letters count matches expected failures
-- [ ] Prometheus retention still 7d
-- [ ] Dashboard still loads and shows live data
-- [ ] API endpoints still respond 200
-
----
-
-## FINAL STATUS
+## 8) Documentation Cleanup (2026-12-27)
+
+Corrected or removed unverified/stale claims in:
+- `README.md`: replaced 2026-12-19 "55 passed"/first-attempt clean-clone claims with current verified status and explicit not-re-verified list; corrected dashboard default port to 8088 and local `.env` port; updated soak baseline to 2026-12-27 measured snapshot; qualified historical P-04 browser checks; noted AWS/Azure not done.
+- `FINAL_REPORT.md`: replaced stale "awaiting manual verification", P-04-only audit, 55-passed, pending trend/clean-clone, and "no commits/uncommitted" claims with current verified status, corrected clean-clone result, and explicit unverified list.
+- `SIMPLE_SUMMARY.md`: rewritten to reflect current P-05/local-verification status and actual 57-test result.
+- `docs/PROGRESS.md`: added 2026-12-27 current verification status; corrected clean-clone claim, README contents claim, historical 55-passed/no-commit notes, and P-05 verification status.
+- `design_report.md`: added historical/superseded banner.
+- `docs/ERRORS.md`: added historical-context note and entries for the Grafana timestamp bug/fix, clean-clone RabbitMQ first-boot failure, and report-claim cleanup.
+
+No application code, tests, or runtime configuration were changed during report cleanup.
+
+## 9) Soak Baseline (Snapshot 2026-12-27, Not a 12-24h Soak)
+
+- Container memory: see Section 3 and README table.
+- `docker system df`: Images 3.753GB (10 active); Containers 11 active; Local Volumes 730.3MB (6 active; 18 total including retained audit volumes); Build Cache 992.7MB.
+- DB: `station_readings=41422`, `fleet_totals=730`, `batches=730`, `dead_letters=0`.
+- Queues: `ingest.files` ready=0, unacked=0, consumers=2; `ingest.dead` ready=0, unacked=0, consumers=2.
+- Restarts: 0 restarts / 0 OOM kills across all 11 containers at inspection.
+- Prometheus retention: 7d (`1w` reported at runtime).
+
+Post-soak checklist remains unchecked; 12-24 hour soak was not performed.
+
+## Final Status
 
 ```
-PHASE 5 IMPLEMENTATION READY — AWAITING MANUAL VERIFICATION
+LOCAL VERIFICATION COMPLETE (main stack, 2026-12-27)
+NOT DONE: 12-24h soak, P-05 browser re-check, AWS/Azure deployment
 ```
 
-### Summary
-
-All auto-validated infrastructure is in place and statically verified:
-
-- **10 services, 11 containers** configured with loopback-only ports
-- **Pushgateway, Prometheus, Grafana** services created with pinned tags
-- **4 alert rules** validated with `promtool check rules` PASS
-- **5 monitoring tests** pass (test_monitoring.py)
-- **Pallette P-01→P-04** migration complete (6 CSS tokens only)
-- **Trend data deduplication** fix applied in `api/app/db.py`
-- **30-rule anti-slop audit** PASS (10/10 PRD 10.1 checklist)
-- **UI builds** with zero TypeScript errors
-- **No new phase started** - final status as shown above
-
-### Runtime Acceptance Requirements
-
-1. Manual Grafana image pull: `docker pull grafana/grafana:13.3.3`
-2. `docker compose up -d --build` to start all 10 services (11 containers)
-3. Verify Grafana dashboard, alert firing, and worker stop/recovery demo
-
-### No commits or pushes have been performed. All changes are uncommitted in the working directory.
-
-### Files Modified (21 total)
-
-**Dashboard source (7 files):**
-- `dashboard/src/globals.css` - P-04 palette, contrast rules
-- `dashboard/src/App.tsx` - header, Swiss index strip
-- `dashboard/src/components/MetricStrip.tsx` - fleet bar, dock alerts
-- `dashboard/src/components/StationInspector.tsx` - "NO SELECTION"
-- `dashboard/src/components/StationTable.tsx` - dock bar, fleet bar, toggle
-- `dashboard/src/components/TrendChart.tsx` - chart styling, presets
-- `dashboard/src/components/StatusBar.tsx` - System health link
-
-**API source (1 file):**
-- `api/app/db.py` - trend data deduplication CTE
-
-**Monitoring (3 files):**
-- `monitoring/grafana/dashboards/system_health.json` - series colors
-- `monitoring/prometheus/alerts.yml` - already correct
-- `monitoring/prometheus/prometheus.yml` - already correct
-
-**Documentation (7 files):**
-- `docs/PROGRESS.md` - Phase 5/6 entries, palette decision
-- `docs/ERRORS.md` - all entries + trend fix
-- `README.md` - all required sections added
-- `design_report.md` - internal design change report
-- `tests/test_monitoring.py` - 5 monitoring tests
-- `requirements-dev.txt` - pinned PyYAML 6.0.3
-- `api/app/db.py` - trend query rewrite
-
-### No new dependencies added. `package.json` and `package-lock.json` unchanged. No commits or pushes performed.
+- Git HEAD at audit end: `b251aa2`; report cleanup edits are uncommitted in the working tree.
+- The Grafana timestamp fix is in `monitoring/grafana/dashboards/system_health.json` (committed in `a001c84`) and was verified live after recreating Grafana without deleting volumes.
