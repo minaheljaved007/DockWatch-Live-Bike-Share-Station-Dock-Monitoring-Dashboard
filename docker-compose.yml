@@ -166,6 +166,8 @@ services:
         max-file: "3"
     networks:
       - dockwatch_net
+    environment:
+      PROMETHEUS_DISABLE_CREATED_SERIES: "True"
 
   pushgateway:
     # Verified exact tag with: docker manifest inspect prom/pushgateway:v1.11.5
