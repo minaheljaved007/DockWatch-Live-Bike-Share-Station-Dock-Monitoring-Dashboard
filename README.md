@@ -1,226 +1,363 @@
-# DockWatch
+<div align="center">
 
-Live Bike-Share and Station Dock Monitoring Dashboard.
+# 🚲 DockWatch
 
-Team: Minahel Javed (`2025-AI-14`), Sania Ashfaq (`2025-AI-19`).  
-Specification: [docs/DockWatch_PRD_v1.2.pdf](docs/DockWatch_PRD_v1.2.pdf)
+### Live Bike-Share & Station Dock Monitoring Dashboard
 
-## Overview
+*From raw station feeds to a live dashboard: ingested, queued, cleaned, stored and monitored.*
 
-DockWatch collects bike-share station data every 5 minutes from two public APIs (GBFS / Lyft Bike and CityBikes / Santander Cycles) and local campus CSV files (`data/csv/`), stages raw files atomically, processes and cleans records through two RabbitMQ worker replicas into PostgreSQL and Redis, serves live state through FastAPI and the React dashboard, and monitors the pipeline with Pushgateway, Prometheus, and Grafana.
+![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4.3-FF6600?logo=rabbitmq&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-8-DC382D?logo=redis&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![Grafana](https://img.shields.io/badge/Grafana-13-F46800?logo=grafana&logoColor=white)
 
-## Architecture (Current Through Phase 5)
+[Overview](#what-dockwatch-does) • [Tech stack](#tech-stack) • [Architecture](#how-the-services-work-together) • [Quick start](#install-and-run) • [Tests](#run-the-tests) • [Demo](#demo-script) • [Troubleshooting](#troubleshooting)
 
-```text
-GBFS / CityBikes / data/csv
-        |
-        v
-   [ingestor] ---> [staging_data volume] ---> [rabbitmq: ingest.files] ---> [worker x2]
-        |                                          |                         |
-        v                                          v                         v
-  [pushgateway]                              [rabbitmq: ingest.dead]   [postgres] --> [redis]
-        |                                                                                |
-        v                                                                                v
-  [prometheus] <-- workers :8000, rabbitmq :15692, pushgateway :9091                    [api]
-        |                                                                                |
-        v                                                                                v
-   [grafana]                                                                       [dashboard]
+</div>
+
+---
+
+## What DockWatch does
+
+DockWatch shows how many bikes and free docks are available at bike-share stations. Every **5 minutes** it collects data from three sources, processes it through a message queue and two workers, and pushes changes to a live web dashboard.
+
+| Source | ID | Type |
+|---|---|---|
+| Lyft Bike (GBFS) | `lyft_bay` | Public API |
+| Santander Cycles (CityBikes) | `santander_cycles` | Public API |
+| Campus stations (`data/csv/`) | `campus_csv` | Local CSV files |
+
+**On the dashboard**
+
+- Live connection state with WebSocket updates
+- Bikes available, dock alerts, last update and a clickable fleet status bar
+- Available-bikes trend for the last 1 to 24 hours
+- Station search, plus filters by source and status
+- Sortable station table with a **TABLE / JSON** view
+- Station inspector with recent readings
+- Link to the Grafana system health dashboard, and a `/terms` page
+
+**Station status rules**
+
+| Status | Rule (checked in this order) |
+|---|---|
+| `OFFLINE` | Station is inactive |
+| `Empty Alert` | No bikes available |
+| `Full Dock Alert` | No docks available |
+| `Low Bikes` | Occupancy ≤ 20% |
+| `Nearly Full` | Occupancy ≥ 80% |
+| `Balanced` | Everything else |
+
+---
+
+## Tech stack
+
+| Layer | Technology | Image / version |
+|---|---|---|
+| Ingestor | Python, Supercronic 0.2.52 | `python:3.13.12-slim` |
+| Message broker | RabbitMQ (quorum queue) | `rabbitmq:4.3.9-management-alpine` |
+| Workers | Python (2 replicas) | `python:3.13.12-slim` |
+| Database | PostgreSQL | `postgres:18.7-alpine` |
+| Live state | Redis (append-only file) | `redis:8.12.2-alpine` |
+| API | FastAPI 0.115.12, Uvicorn 0.34.2 | `python:3.13.12-slim` |
+| Dashboard build | React 19.2, TypeScript 5.9, Vite 8.4, Chart.js 4.5 | `node:24.11.1-slim` |
+| Dashboard server | nginx | `nginx:1.29.3-alpine` |
+| Metrics | Pushgateway | `prom/pushgateway:v1.11.5` |
+| Alerts | Prometheus | `prom/prometheus:v3.13.7` |
+| Monitoring UI | Grafana | `grafana/grafana:13.3.3` |
+| Orchestration | Docker Compose | |
+| Testing | pytest 9.1.1 | |
+
+---
+
+## How the services work together
+
+```mermaid
+flowchart LR
+    subgraph Sources
+        A["GBFS API"]
+        B["CityBikes API"]
+        C["Campus CSV"]
+    end
+
+    A --> I["Ingestor"]
+    B --> I
+    C --> I
+
+    I -->|raw files| S[("Staging volume")]
+    I -->|batch message| Q["RabbitMQ<br/>ingest.files"]
+    Q --> W["Worker x2"]
+    S --> W
+    Q -.->|after retry limit| D["ingest.dead"]
+    D -.-> W
+
+    W --> P[("PostgreSQL")]
+    W --> R[("Redis")]
+
+    P --> F["FastAPI"]
+    R --> F
+    F -->|REST + WebSocket| N["nginx + React dashboard"]
+
+    I -->|cycle metrics| G["Pushgateway"]
+    G --> M["Prometheus"]
+    W --> M
+    Q --> M
+    M --> H["Grafana"]
 ```
 
-### Phase 2 Responsibilities
-- **Ingestor (`ingestor/`):** Runs one collection cycle on container startup and then every 5 minutes via Supercronic `v0.2.52` (`ingestor/crontab`). Fetches GBFS (`station_information` + `station_status` into one envelope), CityBikes (raw JSON + rate-limit header capture), and Campus CSV (each file processed once via persistent `.state/handled_csv_files.json` on the staging volume; originals in `data/csv/` untouched). Writes raw files atomically (`temp` + `os.replace`), removes staged files older than `STAGING_RETENTION_HOURS` (24h), publishes persistent messages `{batch_id, source, file_path, fetched_at}` with publisher confirms, and pushes metrics to Pushgateway (warning-only before Phase 5).
-- **RabbitMQ Retries & Dead-Lettering:** Exchange `dockwatch.ingest` routes to quorum queue `ingest.files` (`x-delivery-limit=3`, `x-dead-letter-exchange=dockwatch.dead`, `x-dead-letter-routing-key=ingest.dead`). Workers use `prefetch_count=1` and `basic.reject(requeue=True)` on unreadable files, bad CSV headers, or DB errors (never `basic.nack`). After exceeding the delivery limit, RabbitMQ routes failed messages to `ingest.dead`. The worker shares its single `BlockingConnection` to consume `ingest.dead`, record rows in `dead_letters`, and mark `batches.status = 'failed'`.
-- **Workers & PostgreSQL (`worker/`):** `deploy.replicas: ${WORKER_REPLICAS:-2}`, no `container_name`, no published host ports, read-only staging mount, and Prometheus metrics on internal `:8000`. Each file is marked `processing` before parsing. On success, one PostgreSQL transaction performs a single multi-row `INSERT ... ON CONFLICT (source, station_id, observed_at) DO UPDATE` into `station_readings`, marks the batch `done`, and upserts `fleet_totals` (counting active stations only). Hourly 7-day retention cleanup is guarded by `pg_try_advisory_lock`.
-- **Redis latest state:** After PostgreSQL commits, workers atomically keep the newest cleaned record per `source:station_id` in `stations:latest` and publish winning updates on `stations:updates`. Redis operations use bounded retries; a Redis failure is logged and the already-committed RabbitMQ delivery is acknowledged.
-- **FastAPI & WebSocket (Phase 3):** `api/` exposes the PRD's five REST endpoints under `/api`, plus `/api/health` for dependency status. It reads live latest state from Redis and falls back to PostgreSQL `DISTINCT ON` rows if Redis is empty or unavailable. `/ws` sends a snapshot on connect and batched Redis Pub/Sub station updates, deduplicates by `(source, station_id)`, removes dead clients, and reconnects Pub/Sub with backoff.
+1. **Collect.** The ingestor runs once at startup and then every 5 minutes. API requests are retried up to 3 times. API sources are capped at 250 stations each.
+2. **Stage.** Raw files are written atomically to a shared volume and removed after 24 hours. Each CSV filename is processed once, and the original file is never changed.
+3. **Queue.** One message per file is published to `ingest.files` with publisher confirms.
+4. **Process.** A worker takes one message at a time, rejects invalid rows, converts times to UTC and miles to km, removes duplicates and assigns a status.
+5. **Store.** PostgreSQL saves readings, batches, fleet totals and dead letters. Readings are kept for 7 days.
+6. **Publish live.** Redis keeps only the newest record per station and publishes each change. The message is acknowledged after the database commit and the Redis update attempt.
+7. **Serve.** FastAPI reads live state from Redis (PostgreSQL is the fallback) and sends a snapshot, then batched updates, over WebSocket.
+8. **Monitor.** Prometheus collects metrics and evaluates alerts. Grafana displays them.
 
-### Phase 5 Monitoring Responsibilities
+**Failure handling:** a file that cannot be processed is retried. After the delivery limit (3) it moves to `ingest.dead`, is recorded in the `dead_letters` table and its batch is marked `failed`.
 
-- **Pushgateway (`prom/pushgateway:v1.11.5`):** Stateless receiver for ingestor cycle metrics pushed by `ingestor/app/metrics.py` to `PUSHGATEWAY_URL=http://pushgateway:9091` under job `dockwatch_ingestor`. It has no persistent volume by design: a Pushgateway restart clears pushed metrics, and the stale-ingest alert's `absent()` branch fires as required by the PRD.
-- **Prometheus (`prom/prometheus:v3.13.7`):** Scrapes itself, workers through DNS A records for `worker:8000`, RabbitMQ's Prometheus plugin at `rabbitmq:15692`, and Pushgateway with `honor_labels: true`. Loads `monitoring/prometheus/alerts.yml`; command-line retention is `7d`.
-- **Grafana (`grafana/grafana:13.3.3`):** Provisioned from `monitoring/grafana/provisioning/` with fixed Prometheus datasource UID `prometheus` and `monitoring/grafana/dashboards/system_health.json`. The dashboard uses the dark theme and P-04 monitoring colors (palette P-04 "Abyssal Teal, Seafoam, Orange": `--canvas #0A0F14`, `--panel #0F3D3E`, `--border #2E6F73`, `--telemetry #7FB3B6`, `--text #EADCC8`, `--accent #C6601F`) and includes workers up (expected 2/2), `ingest.files` queue size, batches per minute, failed batches, last successful ingestion, firing alerts, and alert states. All series colors in `system_health.json` updated: `#5BC0DE` → `#7FB3B6`, `#D97706` → `#C6601F`.
-- **RabbitMQ metrics:** `rabbitmq/rabbitmq.conf` already sets `prometheus.return_per_object_metrics = true` and `rabbitmq/enabled_plugins` enables `rabbitmq_management` and `rabbitmq_prometheus`. The existing endpoint exposes per-queue series, so the PRD-approved `/metrics/detailed?family=queue_coarse_metrics` fallback is not needed.
+The full stack is **10 services in 11 containers** (the worker runs twice).
 
-**Metrics discovered and reused (no metric names were invented):**
+---
 
-- Worker `:8000`: `dockwatch_worker_up`, `dockwatch_worker_batches_total{source,outcome}` (outcomes `done` and `rejected`), `dockwatch_worker_rows_processed_total{source}`, `dockwatch_worker_rows_rejected_total{source}`, `dockwatch_worker_dead_letters_total{source}`, `dockwatch_worker_batch_duration_seconds{source}`.
-- Ingestor Pushgateway (`job="dockwatch_ingestor"`): `dockwatch_ingestor_cycle_duration_seconds`, `dockwatch_ingestor_files_staged{source}`, `dockwatch_ingestor_errors{source}`, `dockwatch_ingestor_last_success_timestamp_seconds`, `dockwatch_citybikes_ratelimit_remaining_hour`.
-- RabbitMQ `:15692`: `rabbitmq_queue_messages_ready{vhost="/",queue="ingest.files"}` (confirmed present), plus `rabbitmq_queue_messages`, `rabbitmq_queue_messages_unacked`, `rabbitmq_queue_consumers`, and other queue series.
+## Install and run
 
-**Alert rules (`monitoring/prometheus/alerts.yml`):**
+### Prerequisites
 
-- `DockWatchWorkersDown`: `(count(up{job="worker"} == 1) or vector(0)) < 2`, `for: 30s`. The threshold 2 matches the default `WORKER_REPLICAS=2` (and PRD Section 8 "Worker down (below 2)"). `or vector(0)` handles absent worker series.
-- `DockWatchIngestQueueBacklog`: `rabbitmq_queue_messages_ready{queue="ingest.files"} > 10`, `for: 1m`.
-- `DockWatchFailedBatches`: `increase(dockwatch_worker_dead_letters_total[5m]) > 0`, immediate (`for: 0m`). Dead-lettered messages are the failed batches recorded by the worker.
-- `DockWatchIngestStale`: `time() - dockwatch_ingestor_last_success_timestamp_seconds > 900 or absent(dockwatch_ingestor_last_success_timestamp_seconds)`, `for: 1m`. The `absent()` branch fires after a Pushgateway restart or when no last-success metric has been pushed.
+- Docker Desktop (WSL2 backend on Windows) with at least 4 GB RAM
+- Git
+- Python 3, only for running tests and generating sample CSV files
 
-## Prerequisites (Windows)
-
-- Docker Desktop for Windows (WSL2 backend) with at least 4 GB RAM allocated
-- Git (with `.gitattributes` enforcing LF line endings for scripts, `crontab`, `Dockerfile`, and Python/SQL files)
-- Copy `.env.example` to `.env`, set secure passwords, and ensure all required variables are present (including `RABBITMQ_USER` != `guest`, `RABBITMQ_EXCHANGE`, `RABBITMQ_QUEUE`, `RABBITMQ_ROUTING_KEY`, `RABBITMQ_DLX_EXCHANGE`, `RABBITMQ_DLQ`, `RABBITMQ_DLQ_ROUTING_KEY`, `STATION_LIMIT_PER_SOURCE=250`, `WORKER_REPLICAS=2`, `PUSHGATEWAY_URL=http://pushgateway:9091`, `GRAFANA_ADMIN_USER`, and `GRAFANA_ADMIN_PASSWORD`). Compose refuses to start Grafana if the Grafana credentials are unset; never use the Grafana default password. Secrets stay only in `.env`:
-  ```powershell
-  Copy-Item .env.example .env
-  ```
-
-## Pinned Docker Image Tags
-
-Phase 2 image tags were checked with `docker manifest inspect` on 2026-12-16:
-
-- `python:3.13.12-slim` (ingestor and worker)
-- `postgres:18.7-alpine`
-- `rabbitmq:4.3.9-management-alpine`
-- `redis:8.12.2-alpine`
-- `node:24.11.1-slim` (dashboard build stage, verified)
-- `nginx:1.29.3-alpine` (dashboard runtime, verified)
-- `vite@8.4.4` and `@vitejs/plugin-react@6.3.1` (verified compatible peer range `^8.0.0`)
-
-Phase 5 monitoring tags were checked with `docker manifest inspect` and the Docker Hub tag API on 2026-12-17:
-
-- `prom/pushgateway:v1.11.5` (newest exact release)
-- `prom/prometheus:v3.13.7` (3.13.x LTS line)
-- `grafana/grafana:13.3.3` (13.3.x line)
-
-## Setup & Run (Through Phase 5)
-
-> Runtime re-verified on 2026-12-27 (main stack): all 10 services / 11 containers are Up (`postgres`, `rabbitmq`, `redis`, `pushgateway`, `prometheus`, `grafana` healthy; 0 restarts, 0 OOM kills); complete automated suite **57 passed** (4 existing Pika deprecation warnings); `promtool check config` and `promtool check rules` pass with 4 rules; all 5 Prometheus targets are UP and all 4 alert rules have health `ok`; `/`, `/terms`, `/api/health`, `/api/summary`, `/api/stations` (500 stations), and `/api/trend?hours=24` (33 points) return 200; missing station returns 404 and `hours=25` returns 422; `/ws` upgrades to 101 with a 500-station snapshot and live updates during an ingestor cycle; Grafana `Last successful ingestion` renders `2026-12-27T00:30:11Z`, not `1970-01-22`; the dashboard production build from current HEAD passed and the running container serves P-05 assets. Fresh-clone first startup is **not** single-attempt reliable: the first `up --build -d` on the audit clone failed on a RabbitMQ `.erlang.cookie: eacces` error and required a second `up -d` (see Limitations).
+### Quick start (PowerShell)
 
 ```powershell
-# 1. Verify exact image tags (PRD Rule 5)
-docker manifest inspect python:3.13.12-slim
-docker manifest inspect postgres:18.7-alpine
-docker manifest inspect rabbitmq:4.3.9-management-alpine
-docker manifest inspect redis:8.12.2-alpine
-docker manifest inspect prom/pushgateway:v1.11.5
-docker manifest inspect prom/prometheus:v3.13.7
-docker manifest inspect grafana/grafana:13.3.3
+git clone https://github.com/minaheljaved007/DockWatch-Live-Bike-Share-Station-Dock-Monitoring-Dashboard.git
+cd DockWatch-Live-Bike-Share-Station-Dock-Monitoring-Dashboard
 
-# 2. Build and start through Phase 5
+Copy-Item .env.example .env
+notepad .env        # set POSTGRES_PASSWORD, RABBITMQ_PASSWORD, GRAFANA_ADMIN_PASSWORD
+
 docker compose up -d --build
 docker compose ps
-docker compose logs -f api worker ingestor pushgateway prometheus grafana
-
-# 3. Check dashboard and API endpoints
-$port = if ($env:DASHBOARD_PORT) { $env:DASHBOARD_PORT } else { 8088 }
-# If .env sets DASHBOARD_PORT, use the same value (default is 8088)
-curl.exe -fsS -o NUL -w "dashboard=%{http_code}\n" http://127.0.0.1:$port/
-curl.exe -fsS http://127.0.0.1:$port/api/health
-curl.exe -fsS http://127.0.0.1:$port/api/stations
-curl.exe -fsS http://127.0.0.1:$port/api/summary
-curl.exe -fsS "http://127.0.0.1:$port/api/trend?hours=24"
-
-# 4. Check monitoring endpoints (loopback only)
-curl.exe -fsS http://127.0.0.1:9090/-/ready
-curl.exe -fsS http://127.0.0.1:9091/metrics
-curl.exe -fsS http://127.0.0.1:3000/api/health
-# Prometheus targets: http://127.0.0.1:9090/targets
-# Prometheus alerts:  http://127.0.0.1:9090/alerts
-# Grafana:            http://127.0.0.1:3000 (log in with GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD from .env)
 ```
 
-**Grafana access:** open `http://127.0.0.1:3000`, sign in with the credentials in `.env`, then open the provisioned `DockWatch` folder and `DockWatch System Health` dashboard. Panels: Workers up (expected 2/2), Last successful ingestion, Failed batches (5m), Firing alerts, `ingest.files` queue size, Batches per minute, and Alert states. The dashboard is provisioned read-only and cannot be edited in the UI.
+> On a fresh clone, RabbitMQ can fail its first start. If it does, run `docker compose up -d` once more.
 
-## Tests
+### Where to open it
 
-Install test dependencies on the host:
+| Service | Address | Login |
+|---|---|---|
+| Dashboard | http://127.0.0.1:8088 | none |
+| Grafana | http://127.0.0.1:3000 | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` |
+| Prometheus | http://127.0.0.1:9090 | none |
+| Pushgateway | http://127.0.0.1:9091 | none |
+| RabbitMQ management | http://127.0.0.1:15672 | `RABBITMQ_USER` / `RABBITMQ_PASSWORD` |
+
+PostgreSQL (`5432`), Redis (`6379`) and RabbitMQ (`5672`) are also published. All ports are bound to `127.0.0.1` by default.
+
+### Everyday commands
+
 ```powershell
-pip install -r requirements-dev.txt
+docker compose logs -f ingestor worker              # follow the pipeline
+docker compose exec ingestor python -m app.main     # run one ingestion cycle now
+docker compose down                                 # stop, keep data
+docker compose down -v                              # stop and DELETE all data
 ```
 
-Run Phase 1 unit tests (from `worker/`):
+<details>
+<summary><b>Environment variables</b> (from <code>.env.example</code>)</summary>
+
+<br>
+
+| Variable(s) | Default / example | Purpose |
+|---|---|---|
+| `APP_VERSION`, `APP_ENV` | `1.0.0`, `DEV` | Shown by the API and dashboard |
+| `BIND_ADDRESS`, `DASHBOARD_BIND_ADDRESS` | `127.0.0.1` | Dashboard bind address |
+| `DASHBOARD_PORT` | `8088` | Dashboard port |
+| `STATION_LIMIT_PER_SOURCE` | `250` | Station cap per API source (`0` = no cap) |
+| `WORKER_REPLICAS`, `WORKER_METRICS_PORT` | `2`, `8000` | Worker count and metrics port |
+| `GBFS_SOURCE_ID`, `GBFS_STATION_INFO_URL`, `GBFS_STATION_STATUS_URL` | see file | GBFS source |
+| `CITYBIKES_SOURCE_ID`, `CITYBIKES_NETWORK_ID`, `CITYBIKES_API_URL` | see file | CityBikes source |
+| `CSV_SOURCE_ID`, `CSV_INPUT_DIR` | `campus_csv`, `/data/csv` | CSV source |
+| `STAGING_DIR`, `STAGING_RETENTION_HOURS` | `/staging`, `24` | Raw file staging |
+| `DATA_RETENTION_DAYS` | `7` | Reading retention |
+| `HTTP_TIMEOUT_SECONDS` | `15` | API request timeout |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_HOST`, `POSTGRES_PORT` | see file | Database |
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_MGMT_PORT` | see file | Broker (user must not be `guest`) |
+| `RABBITMQ_EXCHANGE`, `RABBITMQ_QUEUE`, `RABBITMQ_ROUTING_KEY` | see file | Ingest queue |
+| `RABBITMQ_DLX_EXCHANGE`, `RABBITMQ_DLQ`, `RABBITMQ_DLQ_ROUTING_KEY`, `RABBITMQ_DELIVERY_LIMIT` | see file, `3` | Dead-lettering |
+| `REDIS_HOST`, `REDIS_PORT` | `redis`, `6379` | Live state |
+| `PUSHGATEWAY_URL` | `http://pushgateway:9091` | Ingestor metrics |
+| `GRAFANA_URL`, `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | see file | Grafana link and login |
+
+Never commit `.env`.
+
+</details>
+
+---
+
+## Monitoring and alerts
+
+The **DockWatch System Health** dashboard is loaded automatically in Grafana. Its panels are: workers up, last successful ingestion, failed batches (5m), firing alerts, `ingest.files` queue size, batches per minute and alert states.
+
+| Alert | Fires when | Wait | Severity |
+|---|---|---|---|
+| `DockWatchWorkersDown` | Fewer than 2 workers are up | 30 s | critical |
+| `DockWatchIngestQueueBacklog` | More than 10 messages ready in `ingest.files` | 1 min | warning |
+| `DockWatchFailedBatches` | A message was dead-lettered in the last 5 minutes | none | critical |
+| `DockWatchIngestStale` | No successful ingestion for 15 minutes, or the metric is missing | 1 min | critical |
+
+---
+
+## API
+
+All routes are served through the dashboard address.
+
+| Method | Route | Returns |
+|---|---|---|
+| GET | `/api/stations?source=&status=` | Latest record per station |
+| GET | `/api/stations/{source}/{station_id}` | One station with its history |
+| GET | `/api/summary` | Fleet summary |
+| GET | `/api/trend?hours=1..24&source=` | Bike totals in 5-minute buckets |
+| GET | `/api/health` | PostgreSQL and Redis status, CityBikes rate limit |
+| WS | `/ws` | Snapshot, then live station updates |
+
+---
+
+## Run the tests
+
+Install the test dependencies:
+
 ```powershell
-cd worker
+pip install -r requirements-dev.txt -r api/requirements.txt
+```
+
+**Without containers** (49 tests: parsing, cleaning, status rules, monitoring configuration, WebSocket burst):
+
+```powershell
+pytest -v worker/tests/test_cleaning.py worker/tests/test_parsers.py worker/tests/test_status.py tests/test_monitoring.py api/tests/test_api.py::test_ws_burst
+```
+
+**Full suite** (57 tests, needs the stack running):
+
+```powershell
+docker compose up -d --build
 pytest -v
 ```
 
-Run Phase 2 end-to-end pipeline tests (requires `docker compose up -d --build` running with `postgres`, `rabbitmq`, and `redis` bound or available internally):
-```powershell
-pytest -v tests/test_pipeline.py
-```
+The end-to-end tests create a dead letter on purpose, so the failed-batches alert can fire for a few minutes afterwards.
 
-Run Phase 3 API tests (requires the dashboard proxy; default port `8088`, or reads `DASHBOARD_PORT` from `.env`/environment):
-```powershell
-pytest -v api/tests/test_api.py
-```
+The last full run recorded in the project (27 December 2026) reported **57 passed**.
 
-Run Phase 5 monitoring static checks (no running containers required; needs `PyYAML` from `requirements-dev.txt`):
-```powershell
-pytest -q tests/test_monitoring.py
-```
+---
 
-Run the complete suite:
-```powershell
-pytest -v
-```
+## Demo script
 
-## Limitations & Verified Status
+1. **Dashboard.** Open it, show the alerts, filters and station inspector.
+2. **Bad rows.** Add a sample CSV and run a cycle. The worker log should show `processed=6 rejected=8 dups_removed=1`.
+   ```powershell
+   python ingestor/scripts/make_test_csv.py
+   docker compose exec ingestor python -m app.main
+   docker compose logs --since 2m worker
+   ```
+3. **Wrong header (dead letter).** Grafana's failed batches panel and alert should react.
+   ```powershell
+   python ingestor/scripts/make_test_csv.py --bad-header
+   docker compose exec ingestor python -m app.main
+   ```
+4. **Stop one worker.** Find its name, stop it and watch *Workers up* drop to 1.
+   ```powershell
+   docker compose ps
+   docker stop <worker-container-name>
+   ```
+5. **Restart it.** The count returns to 2.
+   ```powershell
+   docker start <worker-container-name>
+   ```
 
-- **Runtime verified 2026-12-27 (main stack):** `docker compose ps` shows all 10 services / 11 containers Up; the six services with healthchecks pass (`postgres`, `rabbitmq`, `redis`, `pushgateway`, `prometheus`, `grafana`); 0 restarts and 0 OOM kills were observed. `promtool check config` and `promtool check rules` succeed with 4 rules; all 5 Prometheus targets are UP; all 4 rules have health `ok` (inactive after the test window; `DockWatchFailedBatches` did fire during the bad-CSV dead-letter test and returned inactive after 5 minutes). `/`, `/terms`, `/api/health`, `/api/summary`, `/api/stations` (500), and `/api/trend?hours=24` (33 points) return 200; `hours=25` returns 422 and a missing station returns 404; `/ws` upgrades to 101 with a 500-station snapshot and 181 live `updates` messages during a manual ingestor cycle (`published=2, errors=0`). The complete automated suite reports **57 passed** (4 existing Pika deprecation warnings). Persistence across `docker compose restart postgres redis` retained identical counts (`station_readings=40170`, `fleet_totals=722`, `batches=722`, `dead_letters=0`, Redis `stations:latest=500`); the API briefly logged Redis/Postgres reconnect warnings after the restart, then `/api/health` returned `ok` and workers processed new batches. 7-day reading cleanup deleted an inserted 8-day-old probe row (worker log reported `Hourly retention cleanup deleted 28 old reading(s)`, including pre-existing expired rows); >24h staged-file cleanup deleted one expired probe file (`Cleaned up 1 expired staged file(s)`) while preserving `/staging/.state/handled_csv_files.json`. The end-to-end dead-letter test passed (`test_pipeline_dead_letter_end_to_end`). All 11 containers use `json-file` logging with `max-size=10m`, `max-file=3`. Grafana was recreated without deleting its volume; its `Last successful ingestion` panel (`expr: dockwatch_ingestor_last_success_timestamp_seconds * 1000`, unit `dateTimeAsIso`) returned a live millisecond value decoding to `2026-12-27T00:30:11Z`.
-- **Fresh-clone caveat (2026-12-24 audit):** A fresh clone with generated `.env` built successfully, but the first `docker compose -p dockwatch_audit up --build -d` exited with RabbitMQ unhealthy after logging `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces` (RestartCount=1). A second `docker compose -p dockwatch_audit up -d` started all services, and ingestion, API, WebSocket, and monitoring were verified. The root cause of the cookie permission failure was not established; do not describe fresh-clone startup as single-attempt verified.
-- **Not re-verified in the 2026-12-27 audit:** Live firing demos for `DockWatchWorkersDown`, `DockWatchIngestQueueBacklog` (loaded/healthy with `ingest.files` ready = 0; not live-saturated), and `DockWatchIngestStale`; a full `docker compose down` + `up -d` persistence cycle; main-stack campus CSV ingestion (an audit-clone manual cycle did not insert campus rows and the root cause was not established); P-05 browser layout/interaction checks at 1440/1024/390px; and a 12-24 hour soak run (not performed).
-- **Browser layout verified 2026-12-19 (historical P-04 only):** Headless Chromium at 1440x1000, 1024x900, and 390x844 (CDP device-metrics override) showed zero horizontal page overflow (`scrollWidth == innerWidth`), no console errors, the header clock wrapping cleanly at 390px, all five slider ticks (`1h 6h 12h 18h 24h`) visible, the fleet bar and single-line legend inside the viewport, and the trend chart rendered with real sample-time axis labels. The in-app browser check also showed no console errors and a working chart. This check predates the approved P-05 redesign and was not repeated in the 2026-12-27 audit.
-- **Implemented in earlier phases:** Phase 1 unit tests, Phase 2 Redis/worker integration, Phase 3 API/WebSocket, and Phase 4 dashboard remain covered by the passing suite.
-- **Scope note:** `WORKER_REPLICAS` defaults to `2`, and `DockWatchWorkersDown` uses the PRD's "below 2" threshold. If `WORKER_REPLICAS` is changed, update the threshold in `monitoring/prometheus/alerts.yml` to match. No unapproved technologies were added.
-- Dashboard access uses `${DASHBOARD_BIND_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${DASHBOARD_PORT:-8088}` (loopback-only by default); the local `.env` uses `DASHBOARD_PORT=8088` and the local example uses the same default. The API tests read `DASHBOARD_PORT`; set it to the active dashboard port when running them.
+---
 
 ## Troubleshooting
 
-- **Line endings on Windows:** `.gitattributes` forces LF (`eol=lf`) for `.sh`, `crontab`, `Dockerfile`, configs, and Python/SQL files. If Docker/Supercronic complains about `\r`, run `git add --renormalize .`.
-- **Queue `PRECONDITION_FAILED`:** Publisher and worker declare identical exchange/queue arguments. Do not remove data volumes. Inspect the declared topology and address only the conflicting queue/container after identifying it.
-- **CSV re-testing:** Originals in `data/csv/` are never modified and are processed once via `/staging/.state/handled_csv_files.json`. Use a new filename (e.g. `python ingestor/scripts/make_test_csv.py`) to trigger a fresh CSV ingestion.
-- **Grafana `datasource not found`:** Provisioned dashboards must reference the fixed datasource UID `prometheus`. Verify `monitoring/grafana/provisioning/datasources/prometheus.yml` and `monitoring/grafana/dashboards/system_health.json`; recreate the Grafana container after provisioning changes. Provisioned dashboards are read-only by design.
-- **Grafana login rejected:** Use `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` from `.env`. Compose requires both variables and refuses to start Grafana if either is missing; do not use the Grafana default password.
-- **Prometheus shows no worker targets:** Confirm both worker replicas are running, `WORKER_METRICS_PORT=8000`, and `worker` resolves to multiple A records on `dockwatch_net`. Prometheus uses `dns_sd_configs` rather than a single container name so both replicas are scraped.
-- **RabbitMQ per-queue metrics missing:** Confirm `rabbitmq/rabbitmq.conf` contains `prometheus.return_per_object_metrics = true` and `rabbitmq/enabled_plugins` includes `rabbitmq_prometheus`. The existing configuration exposes per-queue series on `rabbitmq:15692`; the PRD-approved fallback endpoint is `/metrics/detailed?family=queue_coarse_metrics`.
-- **No ingestor metrics in Pushgateway:** Check `ingestor` logs for "Could not push ingestor metrics" warnings, confirm `PUSHGATEWAY_URL=http://pushgateway:9091`, and verify `docker compose ps` shows Pushgateway healthy. `ingestor` depends on Pushgateway being healthy, and a Pushgateway restart clears pushed metrics so the stale-ingest alert fires via `absent()`.
-- **Worker alert threshold:** `DockWatchWorkersDown` is below `2` (the default `WORKER_REPLICAS`). If `WORKER_REPLICAS` is changed, update the threshold in `monitoring/prometheus/alerts.yml` and reload/recreate Prometheus.
-- **Monitoring ports:** Prometheus `127.0.0.1:9090`, Pushgateway `127.0.0.1:9091`, and Grafana `127.0.0.1:3000` are loopback-only. The dashboard remains the only browser-facing DockWatch service.
+| Problem | What to do |
+|---|---|
+| RabbitMQ is unhealthy on first start (`.erlang.cookie: eacces`) | Run `docker compose up -d` again |
+| Compose says a variable `must be set in .env` | Set the database, RabbitMQ and Grafana credentials in `.env` |
+| Ingestor or worker rejects `RABBITMQ_USER` | Use any user other than `guest` |
+| Dashboard port is already in use | Change `DASHBOARD_PORT`, then `docker compose up -d` |
+| Dashboard shows no data | Check `docker compose logs ingestor worker`, then run a cycle manually |
+| Scripts fail with `\r` errors on Windows | Run `git add --renormalize .` |
+| Queue error `PRECONDITION_FAILED` | An existing queue has different arguments. Identify that queue; do not delete data volumes |
+| `docker compose stop worker` stops both workers | Stop one container with `docker stop <name>` |
+| A CSV file is not processed again | Each filename is processed once; use a new filename |
+| Stale-ingest alert after restarting Pushgateway | Expected, as pushed metrics are cleared. It clears after a successful cycle |
+| Grafana *Alert states* shows `No data` | Normal when no alert is pending or firing |
+| Prometheus shows no worker targets | Check both workers are running and `WORKER_METRICS_PORT=8000` |
 
-## Known Limitations and API Credits
+---
 
-- **API credits:** Data provided by Lyft Bike (formerly Bay Wheels) via GBFS, and Santander Cycles via CityBikes API. Campus CSV files are local test data only.
-- **Known limitations:**
-  - The dashboard binds to loopback by default (`127.0.0.1:8088`); a public cloud port mapping would require changing `DASHBOARD_BIND_ADDRESS` (not done or verified). Host port 8080 may conflict with other services on Windows; the default is now 8088.
-  - Prometheus alert rules are visible in Prometheus (`/alerts`, `/api/v1/rules`) and Grafana; the Grafana-managed rules endpoint returns `{}` because rules are provisioned in Prometheus.
-  - Trend data is aggregated as the latest batch per 5-minute bucket per source; `/api/trend?hours=24` returned 200 with 33 points on 2026-12-27. The exact SQL cross-check against independent SQL was last recorded on 2026-12-19 and was not repeated in the 2026-12-27 audit.
-  - `WORKER_REPLICAS` default of 2 sets the workers-down alert threshold; changing replicas requires updating the alert rule.
-  - Pushgateway has no persistence volume; restarting Pushgateway clears pushed metrics and triggers the stale-ingest `absent()` alert.
-  - At 390px the fleet legend stays one line and scrolls horizontally inside its box; the header clock wraps to its own row (historical P-04 browser observation; not re-verified after the P-05 redesign).
-  - No 12-24 hour soak test and no AWS/Azure deployment have been performed or verified.
+## Project structure
 
-## Soak Baseline (Task 10)
+```text
+.
+├── api/                  FastAPI REST and WebSocket, API tests
+├── dashboard/            React + TypeScript app, nginx config
+├── ingestor/             Collectors, staging, publisher, schedule, CSV generator
+├── worker/               Parsing, cleaning, status, database, Redis, tests
+├── database/init.sql     PostgreSQL schema
+├── monitoring/           Prometheus and Grafana configuration
+├── rabbitmq/             Broker plugins and configuration
+├── data/csv/             Campus CSV input folder
+├── tests/                Pipeline and monitoring tests
+├── docs/                 PRD, progress log, error log
+├── docker-compose.yml
+└── .env.example
+```
 
-Measured snapshot on 2026-12-27 around 00:38 UTC (not a 12-24 hour soak):
+---
 
-| Metric | Value | Command |
-|--------|-------|---------|
-| Container memory (`docker stats --no-stream`) | grafana 258.4MiB/768MiB; rabbitmq 137.1MiB/384MiB; postgres 45.4MiB/256MiB (startup had shown 153.1MiB); prometheus 117.2MiB/192MiB; api 48.59MiB/192MiB; worker-1 35.46MiB/128MiB; worker-2 35.49MiB/128MiB; redis 6.93MiB/128MiB; pushgateway 18.3MiB/64MiB; dashboard 8.05MiB/64MiB; ingestor 9.87MiB/128MiB | `docker stats --no-stream` |
-| `docker system df` | Images 3.753GB (10 active); Containers 11 active (192.5kB); Local Volumes 730.3MB (6 active; 18 total including retained audit volumes); Build Cache 992.7MB | `docker system df` |
-| Volume names | Active main stack: `bonus_project_{postgres,rabbitmq,redis,staging,prometheus,grafana}_data`; retained audit volumes: `dockwatch_audit_*` | `docker volume ls` |
-| Row counts: station_readings | 41422 | `docker compose exec -T postgres psql -U dockwatch -d dockwatch -At -c "SELECT count(*) FROM station_readings;"` |
-| Row counts: fleet_totals | 730 | same psql method |
-| Row counts: batches | 730 (all `done`) | same psql method |
-| Row counts: dead_letters | 0 | same psql method |
-| Queue depth: ingest.files | ready = 0, unacked = 0, consumers = 2 (ingest.dead also 0/0/2) | `rabbitmqctl -q list_queues name messages_ready messages_unacknowledged consumers` |
-| Restart counts per container | 0 restarts, 0 OOM kills across all 11 containers at inspection (manual restarts performed during audit were postgres, redis, and both workers) | `docker inspect --format "{{.Name}} restart={{.RestartCount}} oom={{.State.OOMKilled}}" ...` |
-| Prometheus retention setting | 7d (`--storage.tsdb.retention.time=7d`; runtime reports `1w`) | `promtool check config` and runtime info API |
-| Per-service memory limits | postgres 256m; rabbitmq 384m; redis 128m; ingestor 128m; api 192m; dashboard 64m; worker 128m (each replica); pushgateway 64m; prometheus 192m; grafana 768m | `docker compose config` |
+## Build phases
 
-**Post-soak check list** (after 12-24 hour run, compare against baseline; not performed):
-- [ ] No unexpected container restarts
-- [ ] Memory usage within expected bounds
-- [ ] Row counts stable or growing as expected
-- [ ] Queue depth within normal range
-- [ ] dead_letters count matches expected failures
-- [ ] Prometheus retention still 7d
-- [ ] Dashboard still loads and shows live data
-- [ ] API endpoints still respond 200
+| Phase | Delivered |
+|---|---|
+| 0 | Project setup |
+| 1 | Database schema, CSV generator, parsers, cleaning, status rules, unit tests |
+| 2 | Ingestor, RabbitMQ, staging, two workers, dead-letter queue |
+| 3 | Redis live state, FastAPI, WebSocket |
+| 4 | React/Vite dashboard and nginx |
+| 5 | Pushgateway, Prometheus alerts, Grafana |
+| 6 | Verification and documentation |
 
-## Azure Deployment
+---
 
-Azure deployment was not completed for this phase. The infrastructure is designed for Docker Desktop on Windows (WSL2 backend) and may be adapted for Azure Container Apps or Azure Kubernetes Service with appropriate network and volume configuration changes. Consult the Azure documentation for platform-specific adjustments. AWS deployment was also not performed or verified; before any public cloud deployment, the loopback-only dashboard binding and the fresh-clone RabbitMQ first-start failure must be reviewed.
+## Known limitations and future work
 
-## Ownership Split
+- DockWatch runs **locally**; it has not been deployed to a cloud platform.
+- Changing `WORKER_REPLICAS` also requires updating the workers-down alert, the Grafana panel and its test.
+- Pushgateway has no persistent storage.
+- Not re-verified in the 27 December 2026 audit: live firing of the workers-down, backlog and stale-ingest alerts, campus CSV ingestion on the main stack, and data persistence across a full `down` / `up`.
+- A 12 to 24 hour soak test has not been performed.
+- **Future enhancement:** deployment on AWS.
 
-- **Minahel Javed** (`2025-AI-14`): Ingestor service, API routes, database schema, Pipeline unit tests
-- **Sania Ashfaq** (`2025-AI-19`): Worker service, RabbitMQ integration, Redis live state, Dashboard UI/UX, End-to-end tests, Documentation
+---
+
+## Team
+
+**SEC-A**
+
+| Member | Roll no. | Responsibilities |
+|---|---|---|
+| Minahel Javed | 2025-AI-14 | Ingestor service, API routes, database schema, pipeline unit tests |
+| Sania Ashfaq | 2025-AI-19 | Worker service, RabbitMQ integration, Redis live state, dashboard UI/UX, end-to-end tests, documentation |
+
+## Documentation
+
+[PRD v1.2](docs/DockWatch_PRD_v1.2.pdf) • [Progress log](docs/PROGRESS.md) • [Error log](docs/ERRORS.md) • [Final report](FINAL_REPORT.md) • [Design report](design_report.md) • [Simple summary](SIMPLE_SUMMARY.md)
+
+## Data credits
+
+Station data is provided by **Lyft Bike** (formerly Bay Wheels) through GBFS and by **Santander Cycles** through the CityBikes API. Campus CSV files are local test data only.
